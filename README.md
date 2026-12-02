@@ -28,27 +28,23 @@ Application Desktop Java d'entreprise pour l'administration et la gestion compl�
 
 ---
 
-## 🗄 Installation & Migrations de la Base de Données
+## 🗄 Installation de la Base de Données
 
-### Option A : Nouvelle Installation Complète
+### Option A : Installation Initiale (Compte Admin uniquement)
 
-Exécutez le script du schéma global suivi du jeu de données d'exemple :
+Exécutez le script du schéma global (crée les 12 tables, les paramètres société et le compte `admin` / `admin123`) :
+
+```bash
+mysql -u root -p < sql/schema.sql
+```
+
+### Option B : Installation avec Jeu de Données de Démonstration
+
+Exécutez le schéma puis le jeu de données d'exemple (comptes `pharmacien` / `pharma123`, `employe` / `emp123`, fournisseurs, médicaments, clients et lots initiaux) :
 
 ```bash
 mysql -u root -p < sql/schema.sql
 mysql -u root -p e_pharmacie < sql/data_sample.sql
-```
-
-### Option B : Migration Idempotente depuis une version existante
-
-Si une version antérieure de la base est déjà déployée, appliquez les scripts de migration successifs dans l'ordre :
-
-```bash
-# 1. Migration v2 : Paramètres société, encodage UTF-8 et gestion des thèmes
-mysql -u root -p e_pharmacie < sql/migration_v2.sql
-
-# 2. Migration v3 : Ordonnances, plafonds de crédit, statuts logiques, paiement_client et audit_log
-mysql -u root -p e_pharmacie < sql/migration_v3.sql
 ```
 
 ---
@@ -100,12 +96,13 @@ java -jar target/e-pharmacie-1.0-SNAPSHOT.jar
 
 ## 🔑 Identifiants & Comptes de Démonstration
 
-Les mots de passe sont hachés de manière irréversible via **BCrypt** (`$2a$10$...`) :
+Les mots de passe sont hachés de manière irréversible via **BCrypt** (`$2a$10$...`).
+Le compte `admin` est créé directement par `sql/schema.sql` ; les comptes `pharmacien` et `employe` sont ajoutés par `sql/data_sample.sql` :
 
 | Rôle | Login | Mot de passe | Droits et Périmètre |
 |---|---|---|---|
 | **ADMIN** | `admin` | `admin123` | Accès total : Utilisateurs, Paramètres société, Annulation ventes, Stocks, POS, Rapports |
-| **PHARMACIEN** | `pharmacien` | `pharma123` | Accès officine : Ventes, Approvisionnements, Règlements clients, Modification des prix |
+| **PHARMACIEN** | `pharmacien` | `pharma123` | Accès officine : Ventes, Annulation ventes, Approvisionnements, Règlements clients, Modification des prix |
 | **EMPLOYE** | `employe` | `emp123` | Point de vente (POS), Consultation du catalogue, Prix unitaire en lecture seule |
 
 ---
@@ -151,12 +148,16 @@ Le projet intègre une double validation de qualité :
    - Tests de rendu headless des impressions graphiques (Ticket 80mm, Facture A4, Bon de commande).
    - Validation de l'intégrité référentielle des 12 tables MySQL.
 
-Pour lancer les tests programmatiques en console :
+Pour lancer les tests unitaires JUnit 5 :
+```bash
+mvn clean test
+```
+
+Pour lancer les runners programmatiques en console (après `mvn package`) :
 ```powershell
-$jars = (Get-ChildItem -Path "$env:USERPROFILE\.m2\repository" -Filter "*.jar" -Recurse | Where-Object { $_.FullName -notmatch "sources|javadoc" }).FullName -join ";"
-$cp = "target/classes;target/test-classes;" + $jars
-java -cp $cp com.epharmacy.test.JUnitTestRunner
-java -cp $cp com.epharmacy.test.FullSystemTestRunner
+$junitJars = (Get-ChildItem -Path "$env:USERPROFILE\.m2\repository\org\junit","$env:USERPROFILE\.m2\repository\org\opentest4j","$env:USERPROFILE\.m2\repository\org\apiguardian" -Filter "*.jar" -Recurse | Where-Object { $_.FullName -notmatch "sources|javadoc" }).FullName -join ";"
+java -cp "target/test-classes;target/e-pharmacie-1.0-SNAPSHOT.jar;$junitJars" com.epharmacy.test.JUnitTestRunner
+java -cp "target/test-classes;target/e-pharmacie-1.0-SNAPSHOT.jar" com.epharmacy.test.FullSystemTestRunner
 ```
 
 ---
@@ -168,10 +169,8 @@ E-Pharmacy/
 ├── pom.xml                               # Dépendances Maven (HikariCP, FlatLaf, PDFBox, JUnit 5, SLF4J)
 ├── config.properties.example             # Modèle de configuration JDBC locale
 ├── sql/
-│   ├── schema.sql                        # Schéma complet de la base (12 tables v3.0)
-│   ├── data_sample.sql                   # Données de démonstration et comptes initiaux
-│   ├── migration_v2.sql                  # Script de migration vers v2
-│   └── migration_v3.sql                  # Script de migration idempotente vers v3
+│   ├── schema.sql                        # Schéma complet de la base (12 tables v3.0 + compte admin)
+│   └── data_sample.sql                   # Données de démonstration et comptes pharmacien/employé
 ├── src/
 │   ├── main/
 │   │   ├── java/com/epharmacy/

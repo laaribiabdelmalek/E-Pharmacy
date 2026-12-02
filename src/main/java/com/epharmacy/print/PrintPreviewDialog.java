@@ -37,11 +37,14 @@ public class PrintPreviewDialog extends JDialog {
     private void initUI(Window parent) {
         boolean isThermalReceipt = pageFormat.getWidth() < 400; // Ticket ~226pt, A4 ~595pt
 
-        // 1. Calcul dynamique des dimensions selon la résolution de l'écran (identique A4 et Ticket)
+        // 1. Calcul dynamique des dimensions selon la résolution utilisable de l'écran (75%–90% max)
         Rectangle screenBounds = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-        int dialogWidth = Math.min(1150, Math.max(960, (int) (screenBounds.width * 0.72)));
-        int dialogHeight = Math.max(680, (int) (screenBounds.height * 0.90));
-        setMinimumSize(new Dimension(850, 600));
+        int dialogWidth = Math.min((int) (screenBounds.width * 0.88), Math.max(760, (int) (screenBounds.width * 0.78)));
+        int dialogHeight = (int) (screenBounds.height * 0.88);
+        setMinimumSize(new Dimension(
+                Math.min(720, Math.max(480, screenBounds.width - 40)),
+                Math.min(480, Math.max(360, screenBounds.height - 40))
+        ));
 
         setSize(dialogWidth, dialogHeight);
         setResizable(true);

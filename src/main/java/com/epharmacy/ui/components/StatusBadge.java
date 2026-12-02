@@ -1,5 +1,7 @@
 package com.epharmacy.ui.components;
 
+import com.epharmacy.theme.AppFonts;
+
 import javax.swing.*;
 import java.awt.*;
 import java.awt.geom.RoundRectangle2D;
@@ -49,7 +51,7 @@ public class StatusBadge extends JLabel {
         this.textColor = textColor;
 
         setForeground(textColor);
-        setFont(new Font("Segoe UI", Font.BOLD, 11));
+        setFont(AppFonts.get(AppFonts.Weight.BOLD, 11f));
         setHorizontalAlignment(SwingConstants.CENTER);
         setOpaque(false);
     }

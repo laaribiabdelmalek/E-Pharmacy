@@ -1,6 +1,7 @@
 package com.epharmacy.ui.components;
 
-import com.epharmacy.util.ThemeManager;
+import com.epharmacy.theme.AppColors;
+import com.epharmacy.theme.AppFonts;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.*;
@@ -13,15 +14,15 @@ import java.awt.geom.RoundRectangle2D;
  * Affiche un indicateur clé avec :
  * <ul>
  *   <li>Une icône (emoji/Unicode) à gauche dans un cercle coloré</li>
- *   <li>Un titre descriptif en texte gris petit</li>
+ *   <li>Un titre descriptif en texte secondaire</li>
  *   <li>Une valeur en texte gras grand</li>
  *   <li>Un sous-titre optionnel</li>
- *   <li>Effet de bordure arrondie avec ombre</li>
+ *   <li>Effet de bordure arrondie avec ligne d'accent</li>
  * </ul>
  * </p>
  *
  * @author E-PHARMACIE
- * @version 1.0
+ * @version 2.0
  */
 public class KPICard extends JPanel {
 
@@ -50,10 +51,10 @@ public class KPICard extends JPanel {
      */
     public KPICard(String icon, String title, String value, Color accentColor) {
         this.accentColor = accentColor;
-        setLayout(new MigLayout("insets 18 20 18 20", "[]15[grow]", "[]4[]4[]"));
+        setLayout(new MigLayout("insets 14 16 14 16", "[]12[grow, 0::]", "[]2[]2[]"));
         setOpaque(false);
-        setMinimumSize(new Dimension(200, 100));
-        setPreferredSize(new Dimension(250, 110));
+        setMinimumSize(new Dimension(150, 88));
+        setPreferredSize(new Dimension(190, 96));
 
         // Panneau d'icône circulaire
         JPanel iconPanel = createIconPanel(icon);
@@ -61,23 +62,22 @@ public class KPICard extends JPanel {
 
         // Titre
         titleLabel = new JLabel(title);
-        titleLabel.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        titleLabel.setForeground(new Color(158, 158, 158));
+        titleLabel.setFont(AppFonts.get(AppFonts.Weight.MEDIUM, 12f));
+        titleLabel.setForeground(AppColors.secondaryText());
         add(titleLabel, "wrap");
 
         // Valeur
         valueLabel = new JLabel(value);
-        valueLabel.setFont(new Font("Segoe UI", Font.BOLD, 26));
+        valueLabel.setFont(AppFonts.get(AppFonts.Weight.BOLD, 21f));
+        valueLabel.setForeground(AppColors.mainText());
         add(valueLabel, "wrap");
 
         // Sous-titre
         subtitleLabel = new JLabel();
-        subtitleLabel.setFont(new Font("Segoe UI", Font.PLAIN, 11));
-        subtitleLabel.setForeground(new Color(158, 158, 158));
+        subtitleLabel.setFont(AppFonts.get(AppFonts.Weight.REGULAR, 12f));
+        subtitleLabel.setForeground(AppColors.secondaryText());
         subtitleLabel.setVisible(false);
         add(subtitleLabel);
-
-        ThemeManager.addThemeChangeListener(this::repaint);
     }
 
     /**
@@ -94,12 +94,11 @@ public class KPICard extends JPanel {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-                // Fond circulaire avec couleur d'accent transparente
                 Color bgColor = new Color(
                         accentColor.getRed(),
                         accentColor.getGreen(),
                         accentColor.getBlue(),
-                        40
+                        32
                 );
                 g2.setColor(bgColor);
                 int size = Math.min(getWidth(), getHeight());
@@ -109,11 +108,11 @@ public class KPICard extends JPanel {
             }
         };
         iconPanel.setOpaque(false);
-        iconPanel.setPreferredSize(new Dimension(50, 50));
+        iconPanel.setPreferredSize(new Dimension(42, 42));
         iconPanel.setLayout(new MigLayout("insets 0, fill", "[center]", "[center]"));
 
         JLabel iconLabel = new JLabel(icon);
-        iconLabel.setFont(new Font("Segoe UI Emoji", Font.PLAIN, 22));
+        iconLabel.setFont(new Font("Segoe UI Emoji", Font.PLAIN, 19));
         iconLabel.setHorizontalAlignment(SwingConstants.CENTER);
         iconPanel.add(iconLabel);
 
@@ -128,27 +127,50 @@ public class KPICard extends JPanel {
         int width = getWidth();
         int height = getHeight();
 
-        // Ombre portée
-        g2.setColor(new Color(0, 0, 0, 20));
-        g2.fill(new RoundRectangle2D.Float(2, 2, width - 2, height - 2, ARC_RADIUS, ARC_RADIUS));
-
         // Fond de la carte
-        Color bg = getCardBackground();
-        g2.setColor(bg);
-        g2.fill(new RoundRectangle2D.Float(0, 0, width - 3, height - 3, ARC_RADIUS, ARC_RADIUS));
+        g2.setColor(AppColors.lightElement());
+        g2.fill(new RoundRectangle2D.Float(0.5f, 0.5f, width - 1f, height - 1f, ARC_RADIUS, ARC_RADIUS));
 
         // Bordure subtile
-        g2.setColor(getBorderColor());
-        g2.setStroke(new BasicStroke(1f));
-        g2.draw(new RoundRectangle2D.Float(0, 0, width - 3, height - 3, ARC_RADIUS, ARC_RADIUS));
+        g2.setColor(AppColors.border());
+        g2.setStroke(new BasicStroke(1.25f));
+        g2.draw(new RoundRectangle2D.Float(0.625f, 0.625f, width - 1.25f, height - 1.25f, ARC_RADIUS, ARC_RADIUS));
 
         // Ligne d'accent en haut
         g2.setColor(accentColor);
         g2.setStroke(new BasicStroke(3f));
-        g2.drawLine(ARC_RADIUS / 2, 1, width - ARC_RADIUS / 2 - 3, 1);
+        g2.drawLine(ARC_RADIUS / 2, 2, width - ARC_RADIUS / 2 - 2, 2);
 
         g2.dispose();
         super.paintComponent(g);
+    }
+
+    /**
+     * Rafraîchit les couleurs des libellés lors d'un changement de thème
+     * (appelé automatiquement par {@link SwingUtilities#updateComponentTreeUI}).
+     */
+    @Override
+    public void updateUI() {
+        super.updateUI();
+        // titleLabel / valueLabel / subtitleLabel sont null lors du premier appel
+        // depuis super() avant que le constructeur ne les ait initialisés.
+        if (titleLabel != null) {
+            titleLabel.setForeground(AppColors.secondaryText());
+        }
+        if (valueLabel != null) {
+            valueLabel.setForeground(AppColors.mainText());
+        }
+        if (subtitleLabel != null) {
+            // Préserve la couleur si un pourcentage coloré est affiché
+            Color cur = subtitleLabel.getForeground();
+            Color danger = AppColors.danger();
+            Color success = AppColors.success();
+            boolean isAccent = cur != null && (cur.equals(danger) || cur.equals(success));
+            if (!isAccent) {
+                subtitleLabel.setForeground(AppColors.secondaryText());
+            }
+        }
+        repaint();
     }
 
     /**
@@ -182,31 +204,11 @@ public class KPICard extends JPanel {
     public void setChangePercentage(String percentage) {
         if (percentage != null && !percentage.isEmpty()) {
             boolean positive = percentage.startsWith("+");
-            subtitleLabel.setForeground(positive ? new Color(46, 125, 50) : new Color(211, 47, 47));
+            subtitleLabel.setForeground(positive ? AppColors.success() : AppColors.danger());
             subtitleLabel.setText(percentage);
             subtitleLabel.setVisible(true);
         } else {
             subtitleLabel.setVisible(false);
         }
-    }
-
-    /**
-     * Retourne la couleur de fond de la carte.
-     *
-     * @return la couleur de fond
-     */
-    private Color getCardBackground() {
-        Color c = UIManager.getColor("Panel.background");
-        return c != null ? c : Color.WHITE;
-    }
-
-    /**
-     * Retourne la couleur de bordure.
-     *
-     * @return la couleur de bordure
-     */
-    private Color getBorderColor() {
-        Color c = UIManager.getColor("Component.borderColor");
-        return c != null ? c : new Color(224, 224, 224);
     }
 }

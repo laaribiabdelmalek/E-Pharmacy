@@ -56,7 +56,11 @@ public class VenteDAO {
     }
 
     public Vente findById(Connection conn, int id) {
-        String sql = SELECT_WITH_JOINS + " WHERE v.id_vente = ?";
+        return findById(conn, id, false);
+    }
+
+    public Vente findById(Connection conn, int id, boolean forUpdate) {
+        String sql = SELECT_WITH_JOINS + " WHERE v.id_vente = ?" + (forUpdate ? " FOR UPDATE" : "");
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, id);
             try (ResultSet rs = ps.executeQuery()) {

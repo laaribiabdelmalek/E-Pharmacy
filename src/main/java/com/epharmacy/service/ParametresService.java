@@ -5,6 +5,7 @@ import com.epharmacy.dao.ParametresSocieteDAO;
 import com.epharmacy.exception.BusinessException;
 import com.epharmacy.model.AuditLog;
 import com.epharmacy.model.ParametresSociete;
+import com.epharmacy.security.AccessControl;
 import com.epharmacy.util.SessionManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,6 +37,7 @@ public class ParametresService {
     }
 
     public boolean sauvegarder(ParametresSociete p) {
+        AccessControl.require("ADMIN");
         if (p == null) {
             throw new BusinessException("Paramètres invalides.");
         }
@@ -56,6 +58,7 @@ public class ParametresService {
     }
 
     public boolean changerTheme(String theme) {
+        AccessControl.require("ADMIN");
         return dao.updateTheme(theme);
     }
 

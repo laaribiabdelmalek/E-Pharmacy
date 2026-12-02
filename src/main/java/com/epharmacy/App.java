@@ -2,6 +2,7 @@ package com.epharmacy;
 
 import com.epharmacy.config.DBConnection;
 import com.epharmacy.dao.ParametresSocieteDAO;
+import com.epharmacy.theme.AppTheme;
 import com.epharmacy.ui.LoginFrame;
 import com.epharmacy.ui.MainFrame;
 import com.epharmacy.util.ThemeManager;
@@ -13,13 +14,13 @@ import javax.swing.*;
 /**
  * Point d'entrée principal de l'application E-PHARMACIE.
  * <p>
- * Configure le Look and Feel FlatLaf selon le thème configuré en base,
- * enregistre le hook d'arrêt propre du pool HikariCP, initialise la fenêtre
+ * Initialise le thème (Inter + FlatLightLaf + design system),
+ * enregistre le hook d'arrêt propre du pool HikariCP, ouvre la fenêtre
  * de connexion, puis bascule vers la fenêtre principale.
  * </p>
  *
  * @author E-PHARMACIE
- * @version 3.0
+ * @version 4.0
  */
 public class App {
 
@@ -39,26 +40,26 @@ public class App {
             DBConnection.shutdown();
         }));
 
-        // Configurer FlatLaf & Thème sauvegardé
+        // Initialiser le design system (Inter + FlatLightLaf + couleurs)
         try {
-            String savedTheme = "CLAIR";
+            AppTheme.setup();
+            logger.info("Design system initialisé avec succès (Inter + FlatLightLaf).");
             try {
-                ParametresSocieteDAO paramsDAO = new ParametresSocieteDAO();
-                savedTheme = paramsDAO.getTheme();
-            } catch (Exception e) {
-                logger.warn("Impossible de charger le thème depuis la base, utilisation du thème CLAIR : {}", e.getMessage());
-                savedTheme = "CLAIR";
+                String savedTheme = new ParametresSocieteDAO().getTheme();
+                if (savedTheme != null && !"CLAIR".equalsIgnoreCase(savedTheme)) {
+                    ThemeManager.setTheme(savedTheme);
+                }
+            } catch (Exception dbEx) {
+                logger.debug("Thème persisté non chargé au démarrage ({}), repli sur CLAIR.", dbEx.getMessage());
             }
-
-            ThemeManager.setTheme(savedTheme);
-
-            UIManager.put("Button.arc", 8);
-            UIManager.put("Component.arc", 8);
-            UIManager.put("TextComponent.arc", 8);
-            UIManager.put("ScrollBar.thumbArc", 999);
-            UIManager.put("ScrollBar.thumbInsets", new java.awt.Insets(2, 2, 2, 2));
         } catch (Exception e) {
-            logger.error("Erreur lors de l'initialisation du thème : {}", e.getMessage(), e);
+            logger.error("Erreur lors de l'initialisation du design system : {}", e.getMessage(), e);
+            // Repli gracieux sur FlatLaf par défaut
+            try {
+                com.formdev.flatlaf.FlatLightLaf.setup();
+            } catch (Exception ex) {
+                logger.error("Impossible d'initialiser FlatLaf de repli : {}", ex.getMessage());
+            }
         }
 
         SwingUtilities.invokeLater(App::showLogin);

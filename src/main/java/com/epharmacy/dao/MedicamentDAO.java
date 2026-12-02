@@ -104,7 +104,7 @@ public class MedicamentDAO {
 
     public List<Medicament> findAlertesStock() {
         List<Medicament> list = new ArrayList<>();
-        String sql = "SELECT * FROM medicament WHERE quantite_disponible <= seuil_minimal AND statut = 'COMMERCIALISE' ORDER BY nom_commercial";
+        String sql = "SELECT * FROM medicament WHERE quantite_disponible <= seuil_minimal AND statut IN ('COMMERCIALISE', 'EN_RUPTURE') ORDER BY quantite_disponible ASC, nom_commercial ASC";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {

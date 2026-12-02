@@ -2,6 +2,7 @@ package com.epharmacy.test;
 
 import com.epharmacy.config.DBConnection;
 import com.epharmacy.dao.*;
+import com.epharmacy.exception.UnauthorizedException;
 import com.epharmacy.model.*;
 import com.epharmacy.print.*;
 import com.epharmacy.service.*;
@@ -70,6 +71,10 @@ public class FullSystemTestRunner {
 
         // 3. Rapport final
         printFinalReport();
+        DBConnection.shutdown();
+        if (failedTests > 0) {
+            System.exit(1);
+        }
     }
 
     // ==========================================================================
@@ -77,8 +82,7 @@ public class FullSystemTestRunner {
     // ==========================================================================
     private static void detectDatabaseAvailability() {
         System.out.println("[INIT] Vérification de la connectivité à MySQL (localhost:3306/e_pharmacie)...");
-        try {
-            Connection conn = DBConnection.getInstance().getConnection();
+        try (Connection conn = DBConnection.getConnection()) {
             if (conn != null && !conn.isClosed()) {
                 dbAvailable = true;
                 System.out.println("  -> [OK] Connexion MySQL établie avec succès.");
@@ -341,15 +345,15 @@ public class FullSystemTestRunner {
             return;
         }
 
-        try {
-            Connection conn = DBConnection.getInstance().getConnection();
+        try (Connection conn = DBConnection.getConnection()) {
             assertCondition("Singleton DBConnection non nul", conn != null && !conn.isClosed());
 
-            // Vérification des 10 tables
+            // Vérification des 12 tables
             String[] tablesAttendues = {
                     "utilisateur", "client", "fournisseur", "medicament",
                     "approvisionnement", "ligne_approvisionnement", "lot",
-                    "vente", "ligne_vente", "parametres_societe"
+                    "vente", "ligne_vente", "parametres_societe",
+                    "paiement_client", "audit_log"
             };
 
             for (String tbl : tablesAttendues) {
@@ -456,14 +460,34 @@ public class FullSystemTestRunner {
             // 4.4 Utilisateur Inactif
             testUser.setStatut("INACTIF");
             userDAO.update(testUser);
-            Utilisateur inactiveUser = authService.authentifier(testUser.getLogin(), "P@ssword2026");
-            assertCondition("AuthService - Rejet d'un utilisateur INACTIF", inactiveUser == null);
+            boolean inactiveRejected = false;
+            try {
+                authService.authentifier(testUser.getLogin(), "P@ssword2026");
+            } catch (UnauthorizedException ex) {
+                inactiveRejected = true;
+            }
+            assertCondition("AuthService - Rejet d'un utilisateur INACTIF (UnauthorizedException)", inactiveRejected);
+
+            // 4.5 Vérification du compte admin initial
+            Utilisateur admin = authService.authentifier("admin", "admin123");
+            assertCondition("AuthService - Connexion admin / admin123 valide", admin != null && "ADMIN".equalsIgnoreCase(admin.getRole()));
+            authService.deconnecter();
 
         } catch (Exception e) {
             fail("Erreur Suite 4 Authentification: " + e.getMessage());
         } finally {
             if (testUserId > 0) {
-                userDAO.delete(testUserId);
+                try (Connection conn = DBConnection.getConnection()) {
+                    try (PreparedStatement psAudit = conn.prepareStatement("DELETE FROM audit_log WHERE id_utilisateur = ? OR (entite = 'UTILISATEUR' AND id_entite = ?)")) {
+                        psAudit.setInt(1, testUserId);
+                        psAudit.setInt(2, testUserId);
+                        psAudit.executeUpdate();
+                    }
+                    try (PreparedStatement psUser = conn.prepareStatement("DELETE FROM utilisateur WHERE id_utilisateur = ?")) {
+                        psUser.setInt(1, testUserId);
+                        psUser.executeUpdate();
+                    }
+                } catch (Exception ignored) {}
             }
             SessionManager.getInstance().fermerSession();
         }
@@ -560,9 +584,26 @@ public class FullSystemTestRunner {
         } catch (Exception e) {
             fail("Erreur Suite 5 CRUD: " + e.getMessage());
         } finally {
-            if (medId > 0) medDAO.delete(medId);
-            if (clientId > 0) clientDAO.delete(clientId);
-            if (fourId > 0) fourDAO.delete(fourId);
+            try (Connection conn = DBConnection.getConnection()) {
+                if (medId > 0) {
+                    try (PreparedStatement ps = conn.prepareStatement("DELETE FROM medicament WHERE id_medicament = ?")) {
+                        ps.setInt(1, medId);
+                        ps.executeUpdate();
+                    }
+                }
+                if (clientId > 0) {
+                    try (PreparedStatement ps = conn.prepareStatement("DELETE FROM client WHERE id_client = ?")) {
+                        ps.setInt(1, clientId);
+                        ps.executeUpdate();
+                    }
+                }
+                if (fourId > 0) {
+                    try (PreparedStatement ps = conn.prepareStatement("DELETE FROM fournisseur WHERE id_fournisseur = ?")) {
+                        ps.setInt(1, fourId);
+                        ps.executeUpdate();
+                    }
+                }
+            } catch (Exception ignored) {}
         }
     }
 
@@ -651,12 +692,13 @@ public class FullSystemTestRunner {
             assertCondition("Étape 2 - Validation de la réception", recepOk);
 
             Approvisionnement approRecu = approService.getParId(approId);
-            assertCondition("Étape 2 - Statut mis à jour à 'Reçu'", "Reçu".equalsIgnoreCase(approRecu.getStatut()));
+            assertCondition("Étape 2 - Statut mis à jour à 'Partiellement reçu' (45/50)",
+                    "Partiellement reçu".equalsIgnoreCase(approRecu.getStatut()));
             assertCondition("Étape 2 - Montant recalculé (45 x 30 = 1350 DH)", Math.abs(approRecu.getMontantTotal() - 1350.0) < 0.01);
 
-            // Vérification de l'incrémentation exacte du stock (10 + 45 = 55)
+            // Vérification du recalcul exact du stock depuis les lots (1 lot de 45 = 45)
             Medicament medApresRecep = medDAO.findById(medId);
-            assertCondition("Étape 2 - Stock incrémenté de la quantité reçue (10 + 45 = 55)", medApresRecep.getQuantiteDisponible() == 55);
+            assertCondition("Étape 2 - Stock recalculé depuis les lots (45 unités)", medApresRecep.getQuantiteDisponible() == 45);
 
             // Vérification du lot créé en base
             List<Lot> lotsCrees = lotDAO.findByMedicament(medId);
@@ -687,7 +729,9 @@ public class FullSystemTestRunner {
         MedicamentDAO medDAO = new MedicamentDAO();
         LotDAO lotDAO = new LotDAO();
         ClientDAO clientDAO = new ClientDAO();
+        FournisseurDAO fourDAO = new FournisseurDAO();
 
+        int fourId = -1;
         int medId = -1;
         int lotId1 = -1;
         int lotId2 = -1;
@@ -695,6 +739,12 @@ public class FullSystemTestRunner {
         int venteId = -1;
 
         try {
+            Fournisseur four = new Fournisseur();
+            four.setRaisonSociale("Fournisseur FEFO Test " + System.currentTimeMillis() % 1000);
+            four.setStatut("ACTIF");
+            fourDAO.insert(four);
+            fourId = four.getIdFournisseur();
+
             // Création d'un médicament test
             Medicament med = new Medicament();
             med.setNomCommercial("Sirop Toux FEFO " + System.currentTimeMillis() % 1000);
@@ -705,7 +755,7 @@ public class FullSystemTestRunner {
             medId = med.getIdMedicament();
 
             // Création préalable d'un appro fictif pour lier les lots
-            int fakeApproId = createFakeApprovisionnement(medId);
+            int fakeApproId = createFakeApprovisionnement(fourId, medId);
 
             // Lot 1 : expire dans 30 jours, 5 unités disponibles
             Lot lot1 = new Lot();
@@ -779,10 +829,25 @@ public class FullSystemTestRunner {
             }
             assertCondition("Vente - Rejet et exception si quantité supérieure au stock", exceptionThrown);
 
+            // 7.4 Test d'annulation complète de vente (RBAC ADMIN + restitution lots + crédit)
+            Utilisateur adminUser = new Utilisateur();
+            adminUser.setIdUtilisateur(1);
+            adminUser.setLogin("admin");
+            adminUser.setRole("ADMIN");
+            SessionManager.getInstance().ouvrirSession(adminUser);
+
+            boolean annuleOk = venteService.annulerVente(venteId, 1, "Test QA annulation");
+            assertCondition("Vente - Annulation complète validée", annuleOk);
+            assertCondition("Vente annulée - Lot 1 restauré à 5", lotDAO.findById(lotId1).getQuantiteRestante() == 5);
+            assertCondition("Vente annulée - Lot 2 restauré à 20", lotDAO.findById(lotId2).getQuantiteRestante() == 20);
+            assertCondition("Vente annulée - Stock médicament restauré à 25", medDAO.findById(medId).getQuantiteDisponible() == 25);
+            assertCondition("Vente annulée - Crédit client ramené à 0", Math.abs(clientDAO.findById(clientId).getCredit()) < 0.01);
+
         } catch (Exception e) {
             fail("Erreur Suite 7 Ventes & FEFO: " + e.getMessage());
         } finally {
-            cleanupVenteTestData(venteId, lotId1, lotId2, medId, clientId);
+            SessionManager.getInstance().fermerSession();
+            cleanupVenteTestData(venteId, lotId1, lotId2, medId, clientId, fourId);
         }
     }
 
@@ -825,35 +890,38 @@ public class FullSystemTestRunner {
     // ==========================================================================
     // MÉTHODES UTILITAIRES DE NETTOYAGE & ASSERTIONS
     // ==========================================================================
-    private static int createFakeApprovisionnement(int medId) throws SQLException {
-        Connection conn = DBConnection.getInstance().getConnection();
-        PreparedStatement psA = conn.prepareStatement(
-                "INSERT INTO approvisionnement (id_fournisseur, id_utilisateur, date_approvisionnement, montant_total, statut) " +
-                "VALUES (1, 1, NOW(), 500.0, 'Reçu')", PreparedStatement.RETURN_GENERATED_KEYS);
-        psA.executeUpdate();
-        ResultSet rsA = psA.getGeneratedKeys();
-        rsA.next();
-        int appKey = rsA.getInt(1);
-        rsA.close(); psA.close();
+    private static int createFakeApprovisionnement(int fourId, int medId) throws SQLException {
+        try (Connection conn = DBConnection.getConnection()) {
+            int appKey;
+            try (PreparedStatement psA = conn.prepareStatement(
+                    "INSERT INTO approvisionnement (id_fournisseur, id_utilisateur, date_approvisionnement, montant_total, statut) " +
+                    "VALUES (?, 1, NOW(), 500.0, 'Reçu')", PreparedStatement.RETURN_GENERATED_KEYS)) {
+                psA.setInt(1, fourId);
+                psA.executeUpdate();
+                try (ResultSet rsA = psA.getGeneratedKeys()) {
+                    rsA.next();
+                    appKey = rsA.getInt(1);
+                }
+            }
 
-        PreparedStatement psL = conn.prepareStatement(
-                "INSERT INTO ligne_approvisionnement (id_approvisionnement, id_medicament, date_reception, quantite_commandee, quantite_recue, prix_achat_unitaire) " +
-                "VALUES (?, ?, CURDATE(), 25, 25, 20.0)", PreparedStatement.RETURN_GENERATED_KEYS);
-        psL.setInt(1, appKey);
-        psL.setInt(2, medId);
-        psL.executeUpdate();
-        ResultSet rsL = psL.getGeneratedKeys();
-        rsL.next();
-        int laKey = rsL.getInt(1);
-        rsL.close(); psL.close();
-
-        return laKey;
+            try (PreparedStatement psL = conn.prepareStatement(
+                    "INSERT INTO ligne_approvisionnement (id_approvisionnement, id_medicament, date_reception, quantite_commandee, quantite_recue, prix_achat_unitaire) " +
+                    "VALUES (?, ?, CURDATE(), 25, 25, 20.0)", PreparedStatement.RETURN_GENERATED_KEYS)) {
+                psL.setInt(1, appKey);
+                psL.setInt(2, medId);
+                psL.executeUpdate();
+                try (ResultSet rsL = psL.getGeneratedKeys()) {
+                    rsL.next();
+                    return rsL.getInt(1);
+                }
+            }
+        }
     }
 
     private static void cleanupApprovisionnementTestData(int approId, int medId, int fourId) {
-        try {
-            Connection conn = DBConnection.getInstance().getConnection();
+        try (Connection conn = DBConnection.getConnection()) {
             if (approId > 0) {
+                conn.createStatement().executeUpdate("DELETE FROM audit_log WHERE entite = 'APPROVISIONNEMENT' AND id_entite = " + approId);
                 conn.createStatement().executeUpdate("DELETE FROM lot WHERE id_ligne_approvisionnement IN (SELECT id_ligne_approvisionnement FROM ligne_approvisionnement WHERE id_approvisionnement = " + approId + ")");
                 conn.createStatement().executeUpdate("DELETE FROM ligne_approvisionnement WHERE id_approvisionnement = " + approId);
                 conn.createStatement().executeUpdate("DELETE FROM approvisionnement WHERE id_approvisionnement = " + approId);
@@ -863,20 +931,22 @@ public class FullSystemTestRunner {
         } catch (Exception ignored) {}
     }
 
-    private static void cleanupVenteTestData(int venteId, int lotId1, int lotId2, int medId, int clientId) {
-        try {
-            Connection conn = DBConnection.getInstance().getConnection();
+    private static void cleanupVenteTestData(int venteId, int lotId1, int lotId2, int medId, int clientId, int fourId) {
+        try (Connection conn = DBConnection.getConnection()) {
             if (venteId > 0) {
+                conn.createStatement().executeUpdate("DELETE FROM audit_log WHERE entite = 'VENTE' AND id_entite = " + venteId);
                 conn.createStatement().executeUpdate("DELETE FROM ligne_vente WHERE id_vente = " + venteId);
                 conn.createStatement().executeUpdate("DELETE FROM vente WHERE id_vente = " + venteId);
             }
             if (lotId1 > 0) conn.createStatement().executeUpdate("DELETE FROM lot WHERE id_lot = " + lotId1);
             if (lotId2 > 0) conn.createStatement().executeUpdate("DELETE FROM lot WHERE id_lot = " + lotId2);
             if (medId > 0) {
-                conn.createStatement().executeUpdate("DELETE FROM ligne_approvisionnement WHERE id_medicament = " + medId);
+                conn.createStatement().executeUpdate(
+                        "DELETE FROM approvisionnement WHERE id_approvisionnement IN (SELECT id_approvisionnement FROM ligne_approvisionnement WHERE id_medicament = " + medId + ")");
                 conn.createStatement().executeUpdate("DELETE FROM medicament WHERE id_medicament = " + medId);
             }
             if (clientId > 0) conn.createStatement().executeUpdate("DELETE FROM client WHERE id_client = " + clientId);
+            if (fourId > 0) conn.createStatement().executeUpdate("DELETE FROM fournisseur WHERE id_fournisseur = " + fourId);
         } catch (Exception ignored) {}
     }
 

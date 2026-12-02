@@ -1,13 +1,13 @@
 package com.epharmacy.ui.components;
 
-import com.epharmacy.util.ThemeManager;
+import com.epharmacy.theme.AppColors;
+import com.epharmacy.theme.AppFonts;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.JTableHeader;
-import javax.swing.table.TableCellRenderer;
 import java.awt.*;
 
 /**
@@ -16,7 +16,7 @@ import java.awt.*;
  * Encapsule un {@link JTable} dans un {@link JScrollPane} avec :
  * <ul>
  *   <li>Couleurs de lignes alternées</li>
- *   <li>En-tête de colonnes personnalisé (gras, fond clair)</li>
+ *   <li>En-tête de colonnes personnalisé</li>
  *   <li>Pas de lignes de grille, hauteur de ligne 45px</li>
  *   <li>Surlignage de la sélection avec couleur d'accent</li>
  *   <li>Cellules non éditables par défaut</li>
@@ -24,7 +24,7 @@ import java.awt.*;
  * </p>
  *
  * @author E-PHARMACIE
- * @version 1.0
+ * @version 2.0
  */
 public class StyledTable extends JPanel {
 
@@ -37,9 +37,6 @@ public class StyledTable extends JPanel {
     /** Le panneau de défilement */
     private final JScrollPane scrollPane;
 
-    /** Couleur d'accent pour la sélection */
-    private static final Color ACCENT_COLOR = new Color(33, 150, 243);
-
     /**
      * Construit un tableau stylisé avec les colonnes spécifiées.
      *
@@ -49,7 +46,6 @@ public class StyledTable extends JPanel {
         setLayout(new MigLayout("insets 0, fill", "[grow, fill, 0::]", "[grow, fill]"));
         setOpaque(false);
 
-        // Modèle non éditable
         model = new DefaultTableModel(columns, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -65,8 +61,6 @@ public class StyledTable extends JPanel {
         scrollPane.getViewport().setBackground(getTableBackground());
 
         add(scrollPane, "grow, push");
-
-        ThemeManager.addThemeChangeListener(this::onThemeChanged);
     }
 
     /**
@@ -80,17 +74,15 @@ public class StyledTable extends JPanel {
         table.setIntercellSpacing(new Dimension(0, 0));
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setFillsViewportHeight(true);
-        table.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        table.setFont(AppFonts.get(AppFonts.Weight.REGULAR, 13f));
         table.setBackground(getTableBackground());
         table.setSelectionBackground(getSelectionColor());
-        table.setSelectionForeground(UIManager.getColor("Table.foreground"));
+        table.setSelectionForeground(getTableForeground());
 
-        // Renderer personnalisé pour l'alternance de couleurs
         table.setDefaultRenderer(Object.class, new AlternatingRowRenderer());
 
-        // En-tête personnalisé
         JTableHeader header = table.getTableHeader();
-        header.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        header.setFont(AppFonts.get(AppFonts.Weight.MEDIUM, 13f));
         header.setPreferredSize(new Dimension(0, 42));
         header.setBackground(getHeaderBackground());
         header.setForeground(getHeaderForeground());
@@ -191,28 +183,6 @@ public class StyledTable extends JPanel {
         return scrollPane;
     }
 
-    /**
-     * Callback déclenché lors d'un changement de thème.
-     */
-    private void onThemeChanged() {
-        table.setBackground(getTableBackground());
-        table.setSelectionBackground(getSelectionColor());
-        scrollPane.getViewport().setBackground(getTableBackground());
-        scrollPane.setBorder(BorderFactory.createLineBorder(getBorderColor()));
-
-        JTableHeader header = table.getTableHeader();
-        header.setBackground(getHeaderBackground());
-        header.setForeground(getHeaderForeground());
-        header.setBorder(BorderFactory.createMatteBorder(0, 0, 2, 0, getBorderColor()));
-
-        repaint();
-    }
-
-    // --- Renderers personnalisés ---
-
-    /**
-     * Renderer pour l'alternance de couleurs de lignes.
-     */
     private class AlternatingRowRenderer extends DefaultTableCellRenderer {
 
         @Override
@@ -223,16 +193,15 @@ public class StyledTable extends JPanel {
 
             if (isSelected) {
                 c.setBackground(getSelectionColor());
-                c.setForeground(UIManager.getColor("Table.foreground"));
+                c.setForeground(getTableForeground());
             } else {
                 c.setBackground(row % 2 == 0 ? getTableBackground() : getAlternateRowColor());
-                c.setForeground(UIManager.getColor("Table.foreground"));
+                c.setForeground(getTableForeground());
             }
 
             setHorizontalAlignment(SwingConstants.CENTER);
             setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
 
-            // Support des composants personnalisés (ex: StatusBadge)
             if (value instanceof Component) {
                 return (Component) value;
             }
@@ -241,9 +210,6 @@ public class StyledTable extends JPanel {
         }
     }
 
-    /**
-     * Renderer personnalisé pour l'en-tête du tableau.
-     */
     private class HeaderRenderer extends DefaultTableCellRenderer {
 
         public HeaderRenderer() {
@@ -256,7 +222,7 @@ public class StyledTable extends JPanel {
                                                        int row, int column) {
             JLabel label = (JLabel) super.getTableCellRendererComponent(
                     table, value, isSelected, hasFocus, row, column);
-            label.setFont(new Font("Segoe UI", Font.BOLD, 13));
+            label.setFont(AppFonts.get(AppFonts.Weight.MEDIUM, 13f));
             label.setBackground(getHeaderBackground());
             label.setForeground(getHeaderForeground());
             label.setBorder(BorderFactory.createCompoundBorder(
@@ -269,36 +235,34 @@ public class StyledTable extends JPanel {
         }
     }
 
-    // --- Couleurs dynamiques ---
-
     private Color getTableBackground() {
         Color c = UIManager.getColor("Table.background");
-        return c != null ? c : Color.WHITE;
+        return c != null ? c : AppColors.lightElement();
+    }
+
+    private Color getTableForeground() {
+        Color c = UIManager.getColor("Table.foreground");
+        return c != null ? c : AppColors.mainText();
     }
 
     private Color getAlternateRowColor() {
         Color c = UIManager.getColor("Table.alternateRowColor");
-        if (c != null) return c;
-        return ThemeManager.isDarkMode() ? new Color(45, 45, 48) : new Color(245, 247, 250);
+        return c != null ? c : AppColors.mainBg();
     }
 
     private Color getSelectionColor() {
-        return ThemeManager.isDarkMode() ? new Color(40, 60, 90) : new Color(215, 230, 255);
+        return new Color(215, 230, 255);
     }
 
     private Color getHeaderBackground() {
-        Color c = UIManager.getColor("TableHeader.background");
-        if (c != null) return c;
-        return ThemeManager.isDarkMode() ? new Color(50, 50, 55) : new Color(245, 245, 245);
+        return AppColors.border();
     }
 
     private Color getHeaderForeground() {
-        Color c = UIManager.getColor("TableHeader.foreground");
-        return c != null ? c : (ThemeManager.isDarkMode() ? Color.WHITE : new Color(66, 66, 66));
+        return AppColors.secondaryText();
     }
 
     private Color getBorderColor() {
-        Color c = UIManager.getColor("Component.borderColor");
-        return c != null ? c : new Color(224, 224, 224);
+        return AppColors.border();
     }
 }

@@ -3,49 +3,53 @@ package com.epharmacy.ui.panels;
 import com.epharmacy.exception.BusinessException;
 import com.epharmacy.model.Client;
 import com.epharmacy.service.ClientService;
+import com.epharmacy.theme.AppColors;
+import com.epharmacy.theme.AppFonts;
 import com.epharmacy.ui.components.ActionPopupMenu;
-import com.epharmacy.ui.components.StyledTable;
+import com.epharmacy.ui.components.AppButton;
+import com.epharmacy.ui.components.AppUIUtils;
+import com.epharmacy.ui.components.input.AppInput;
+import com.epharmacy.ui.components.table.AppTable;
+import com.epharmacy.ui.layout.SearchablePage;
 import com.epharmacy.util.SessionManager;
 import com.epharmacy.util.ValidationUtils;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.*;
-import javax.swing.border.TitledBorder;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
-import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Panneau de gestion des clients avec suivi des crédits, des plafonds
  * et enregistrement des règlements.
  *
  * @author E-PHARMACIE
- * @version 3.0
+ * @version 4.0
  */
-public class ClientPanel extends JPanel {
+public class ClientPanel extends JPanel implements SearchablePage {
 
     private final ClientService clientService = new ClientService();
-    private StyledTable styledTable;
-    private JTextField searchField;
+    private AppTable styledTable;
     private JPanel formPanel;
-    private TitledBorder formBorder;
+    private JLabel lblFormTitle;
     private Integer editingId = null;
+    private String globalSearchQuery = "";
 
     // Champs de formulaire
-    private JTextField tfNom;
-    private JTextField tfPrenom;
-    private JTextField tfTelephone;
-    private JTextField tfEmail;
-    private JTextField tfAdresse;
-    private JTextField tfCredit;          // Read-only (solde calculé)
-    private JTextField tfPlafondCredit;   // Plafond autorisé
-    private JComboBox<String> cbStatut;
+    private AppInput<JTextField> inNom;
+    private AppInput<JTextField> inPrenom;
+    private AppInput<JTextField> inTelephone;
+    private AppInput<JTextField> inEmail;
+    private AppInput<JTextField> inAdresse;
+    private AppInput<JTextField> inCredit;
+    private AppInput<JTextField> inPlafondCredit;
+    private AppInput<JComboBox<String>> inStatut;
 
-    private JButton btnReglement;
+    private AppButton btnReglement;
+    private AppButton btnAjouter;
 
     public ClientPanel() {
         initUI();
@@ -53,48 +57,40 @@ public class ClientPanel extends JPanel {
     }
 
     private void initUI() {
-        setLayout(new MigLayout("fill, insets 20, hidemode 3", "[grow, fill, 0::]", "[]12[]12[grow, fill]"));
+        JPanel body = AppUIUtils.wrapWithAppPage(
+                this,
+                "Clients",
+                "Consultez et gérez vos clients, leurs crédits et règlements.",
+                new MigLayout("fill, insets 0, hidemode 3", "[grow, fill, 0::]", "[]16[]16[grow, fill]")
+        );
 
-        // === Header Bar ===
-        JPanel header = new JPanel(new MigLayout("insets 0", "[grow][250!][][]", "[]"));
-        JLabel title = new JLabel("Clients");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 20f));
-
-        searchField = new JTextField();
-        searchField.putClientProperty("JTextField.placeholderText", "Rechercher par nom, prénom, tél...");
-        searchField.getDocument().addDocumentListener(new DocumentListener() {
-            public void insertUpdate(DocumentEvent e) { appliquerRecherche(); }
-            public void removeUpdate(DocumentEvent e) { appliquerRecherche(); }
-            public void changedUpdate(DocumentEvent e) { appliquerRecherche(); }
-        });
-
-        btnReglement = new JButton("Enregistrer Règlement");
-        btnReglement.setBackground(new Color(23, 162, 184)); // Cyan/Info
-        btnReglement.setForeground(Color.WHITE);
+        // === Toolbar ===
+        btnReglement = new AppButton("Enregistrer Règlement", AppButton.Type.SECONDARY);
         btnReglement.setEnabled(false);
-        btnReglement.addActionListener(e -> ouvrirDialogueReglement());
+        btnReglement.addActionListener(e -> ouvrirDialogueReglement(AppUIUtils.getSelectedId(styledTable)));
 
-        JButton btnAjouter = new JButton("+ Ajouter Client");
-        btnAjouter.setBackground(new Color(40, 167, 69));
-        btnAjouter.setForeground(Color.WHITE);
+        btnAjouter = new AppButton("+ Ajouter Client", AppButton.Type.PRIMARY);
         btnAjouter.addActionListener(e -> ouvrirFormulaire(null));
 
-        header.add(title);
-        header.add(searchField, "growx");
-        header.add(btnReglement);
-        header.add(btnAjouter);
-        add(header, "growx, wrap");
+        JPanel toolbar = AppUIUtils.createWrappingToolbar(btnAjouter, btnReglement);
+        body.add(toolbar, "growx, wmin 0, wrap");
 
         // === Inline Collapsible Form ===
         formPanel = createFormPanel();
         formPanel.setVisible(false);
-        add(formPanel, "growx, wrap");
+        body.add(formPanel, "growx, wmin 0, wrap");
 
         // === Table ===
-        styledTable = new StyledTable(new String[]{"ID", "Nom", "Prénom", "Téléphone", "Email", "Adresse", "Crédit (DH)", "Plafond (DH)", "Statut"});
+        styledTable = new AppTable(AppUIUtils.createReadOnlyModel(
+                "ID", "Nom", "Prénom", "Téléphone", "Email", "Adresse", "Crédit (DH)", "Plafond (DH)", "Statut"
+        ));
+        AppUIUtils.setColumnWidths(styledTable, 55, 120, 120, 120, 150, 170, 100, 105, 110);
+        AppUIUtils.installBadgeColumn(styledTable, 8, AppUIUtils::statusColor);
+        AppUIUtils.preserveSelectionOnClicks(styledTable, btnReglement, btnAjouter);
+
         styledTable.getTable().getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
-                int id = styledTable.getSelectedId();
+                int id = AppUIUtils.getSelectedId(styledTable);
                 btnReglement.setEnabled(id > 0);
             }
         });
@@ -103,7 +99,7 @@ public class ClientPanel extends JPanel {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2) {
-                    int id = styledTable.getSelectedId();
+                    int id = AppUIUtils.getSelectedId(styledTable);
                     if (id > 0) ouvrirFormulaire(clientService.getParId(id));
                 }
             }
@@ -119,102 +115,111 @@ public class ClientPanel extends JPanel {
                     int row = styledTable.getTable().rowAtPoint(e.getPoint());
                     if (row >= 0) {
                         styledTable.getTable().setRowSelectionInterval(row, row);
-                        int id = styledTable.getSelectedId();
+                        final int selectedId = AppUIUtils.getSelectedId(styledTable);
                         JPopupMenu popup = ActionPopupMenu.create(
-                            () -> ouvrirFormulaire(clientService.getParId(id)),
-                            () -> supprimer(id)
+                                () -> ouvrirFormulaire(clientService.getParId(selectedId)),
+                                () -> supprimer(selectedId)
                         );
                         JMenuItem itemReglement = new JMenuItem("Enregistrer un règlement");
-                        itemReglement.addActionListener(ev -> ouvrirDialogueReglement());
+                        itemReglement.setFont(AppFonts.get(AppFonts.Weight.MEDIUM, 13f));
+                        itemReglement.addActionListener(ev -> ouvrirDialogueReglement(selectedId));
                         popup.add(itemReglement, 0);
                         popup.show(e.getComponent(), e.getX(), e.getY());
                     }
                 }
             }
         });
-        add(styledTable, "grow, push");
+        body.add(styledTable, "grow, push, h 0::");
     }
 
     private JPanel createFormPanel() {
-        JPanel panel = new JPanel(new MigLayout("wrap 6, insets 12, gap 10", "[right][grow][right][grow][right][grow]", "[][][]"));
-        formBorder = BorderFactory.createTitledBorder("Nouveau Client");
-        panel.setBorder(formBorder);
+        JPanel panel = AppUIUtils.createCardPanel(
+                new MigLayout("fillx, wrap 4, insets 14 16 14 16, gap 10 8", "[grow, fill, 0::][grow, fill, 0::][grow, fill, 0::][grow, fill, 0::]", "")
+        );
 
-        tfNom = new JTextField();
-        tfPrenom = new JTextField();
-        tfTelephone = new JTextField();
-        tfEmail = new JTextField();
-        tfAdresse = new JTextField();
-        tfCredit = new JTextField("0.00");
-        tfCredit.setEditable(false);
-        tfCredit.setToolTipText("Le crédit est calculé automatiquement à partir des ventes et des règlements");
+        lblFormTitle = new JLabel("Nouveau Client");
+        lblFormTitle.setFont(AppFonts.get(AppFonts.Weight.SEMIBOLD, 15f));
+        lblFormTitle.setForeground(AppColors.mainColor());
+        panel.add(lblFormTitle, "span 4, wrap");
 
-        tfPlafondCredit = new JTextField("1000.00");
-        cbStatut = new JComboBox<>(new String[]{"ACTIF", "INACTIF"});
+        inNom = AppInput.textField("Nom *", "Ex. El Amrani");
+        inPrenom = AppInput.textField("Prénom *", "Ex. Karim");
+        inTelephone = AppInput.textField("Téléphone", "Ex. 0612345678");
+        inEmail = AppInput.textField("Email", "Ex. client@exemple.ma");
+        inAdresse = AppInput.textField("Adresse", "Ex. Avenue Mohammed V, Marrakech");
 
-        panel.add(new JLabel("Nom *:"));
-        panel.add(tfNom, "growx");
-        panel.add(new JLabel("Prénom *:"));
-        panel.add(tfPrenom, "growx");
-        panel.add(new JLabel("Téléphone:"));
-        panel.add(tfTelephone, "growx");
+        inCredit = AppInput.textField("Crédit (DH)", "0.00");
+        inCredit.getInput().setText("0.00");
+        inCredit.setEnabled(false);
+        inCredit.getInput().setToolTipText("Le crédit est calculé automatiquement à partir des ventes et des règlements");
 
-        panel.add(new JLabel("Email:"));
-        panel.add(tfEmail, "growx");
-        panel.add(new JLabel("Adresse:"));
-        panel.add(tfAdresse, "growx, span 3");
+        inPlafondCredit = AppInput.textField("Plafond (DH)", "1000.00");
+        inPlafondCredit.getInput().setText("1000.00");
 
-        panel.add(new JLabel("Crédit (DH) :"));
-        panel.add(tfCredit, "growx");
-        panel.add(new JLabel("Plafond (DH) :"));
-        panel.add(tfPlafondCredit, "growx");
-        panel.add(new JLabel("Statut :"));
-        panel.add(cbStatut, "growx");
+        inStatut = AppInput.dropdown("Statut", "Choisir...", "ACTIF", "INACTIF");
+        inStatut.getInput().setSelectedItem("ACTIF");
 
-        JPanel btns = new JPanel(new MigLayout("insets 0, gap 10"));
-        JButton btnSave = new JButton("Enregistrer");
-        btnSave.setBackground(new Color(40, 167, 69));
-        btnSave.setForeground(Color.WHITE);
-        JButton btnCancel = new JButton("Annuler");
+        panel.add(inNom, "growx, wmin 110, hmin 54");
+        panel.add(inPrenom, "growx, wmin 110, hmin 54");
+        panel.add(inTelephone, "growx, wmin 110, hmin 54");
+        panel.add(inEmail, "growx, wmin 110, hmin 54");
 
+        panel.add(inAdresse, "span 2, growx, wmin 110, hmin 54");
+        panel.add(inCredit, "growx, wmin 110, hmin 54");
+        panel.add(inPlafondCredit, "growx, wmin 110, hmin 54");
+
+        panel.add(inStatut, "growx, wmin 110, hmin 54");
+
+        JPanel btns = new JPanel(new MigLayout("insets 0, fillx", "push[]10[]", "[]"));
+        btns.setOpaque(false);
+        AppButton btnCancel = new AppButton("Annuler", AppButton.Type.SECONDARY);
+        AppButton btnSave = new AppButton("Enregistrer", AppButton.Type.PRIMARY);
         btnSave.addActionListener(e -> sauvegarder());
         btnCancel.addActionListener(e -> fermerFormulaire());
-
-        btns.add(btnSave);
         btns.add(btnCancel);
-        panel.add(btns, "span 6, center");
+        btns.add(btnSave);
+        panel.add(btns, "span 3, bottom, growx");
 
         return panel;
+    }
+
+    @Override
+    public void updateUI() {
+        super.updateUI();
+        if (lblFormTitle != null && UIManager.getColor("EPharmacy.mainColor") != null) {
+            lblFormTitle.setForeground(AppColors.mainColor());
+        }
     }
 
     private void ouvrirFormulaire(Client c) {
         if (c != null) {
             editingId = c.getIdClient();
-            formBorder.setTitle("Modifier Client — ID " + c.getIdClient());
-            tfNom.setText(c.getNom());
-            tfPrenom.setText(c.getPrenom());
-            tfTelephone.setText(c.getTelephone() != null ? c.getTelephone() : "");
-            tfEmail.setText(c.getEmail() != null ? c.getEmail() : "");
-            tfAdresse.setText(c.getAdresse() != null ? c.getAdresse() : "");
-            tfCredit.setText(String.format(java.util.Locale.US, "%.2f", c.getCredit()));
-            tfPlafondCredit.setText(String.format(java.util.Locale.US, "%.2f", c.getPlafondCreditDouble()));
-            cbStatut.setSelectedItem(c.getStatut());
+            lblFormTitle.setText("Modifier Client — ID " + c.getIdClient());
+            inNom.getInput().setText(c.getNom());
+            inPrenom.getInput().setText(c.getPrenom());
+            inTelephone.getInput().setText(c.getTelephone() != null ? c.getTelephone() : "");
+            inEmail.getInput().setText(c.getEmail() != null ? c.getEmail() : "");
+            inAdresse.getInput().setText(c.getAdresse() != null ? c.getAdresse() : "");
+            inCredit.getInput().setText(String.format(Locale.US, "%.2f", c.getCredit()));
+            inPlafondCredit.getInput().setText(String.format(Locale.US, "%.2f", c.getPlafondCreditDouble()));
+            inStatut.getInput().setSelectedItem(c.getStatut());
+            if (inStatut.getInput().getSelectedIndex() < 0) inStatut.getInput().setSelectedIndex(0);
         } else {
             editingId = null;
-            formBorder.setTitle("Nouveau Client");
-            tfNom.setText("");
-            tfPrenom.setText("");
-            tfTelephone.setText("");
-            tfEmail.setText("");
-            tfAdresse.setText("");
-            tfCredit.setText("0.00");
-            tfPlafondCredit.setText("1000.00");
-            cbStatut.setSelectedItem("ACTIF");
+            lblFormTitle.setText("Nouveau Client");
+            inNom.getInput().setText("");
+            inPrenom.getInput().setText("");
+            inTelephone.getInput().setText("");
+            inEmail.getInput().setText("");
+            inAdresse.getInput().setText("");
+            inCredit.getInput().setText("0.00");
+            inPlafondCredit.getInput().setText("1000.00");
+            inStatut.getInput().setSelectedItem("ACTIF");
         }
         formPanel.setVisible(true);
         revalidate();
         repaint();
-        tfNom.requestFocusInWindow();
+        inNom.getInput().requestFocusInWindow();
     }
 
     private void fermerFormulaire() {
@@ -227,8 +232,8 @@ public class ClientPanel extends JPanel {
     }
 
     private void sauvegarder() {
-        String nom = tfNom.getText().trim();
-        String prenom = tfPrenom.getText().trim();
+        String nom = inNom.getInput().getText().trim();
+        String prenom = inPrenom.getInput().getText().trim();
         if (nom.isEmpty() || prenom.isEmpty()) {
             JOptionPane.showMessageDialog(this, "Le nom et le prénom sont obligatoires.", "Validation", JOptionPane.WARNING_MESSAGE);
             return;
@@ -236,7 +241,7 @@ public class ClientPanel extends JPanel {
 
         BigDecimal plafond = new BigDecimal("1000.00");
         try {
-            String pStr = tfPlafondCredit.getText().trim().replace(',', '.');
+            String pStr = inPlafondCredit.getInput().getText().trim().replace(',', '.');
             if (!pStr.isEmpty()) plafond = new BigDecimal(pStr);
         } catch (NumberFormatException ex) {
             JOptionPane.showMessageDialog(this, "Le plafond de crédit saisi est invalide.", "Validation", JOptionPane.WARNING_MESSAGE);
@@ -255,18 +260,18 @@ public class ClientPanel extends JPanel {
         }
         c.setNom(nom);
         c.setPrenom(prenom);
-        c.setTelephone(tfTelephone.getText().trim());
-        c.setEmail(tfEmail.getText().trim());
-        c.setAdresse(tfAdresse.getText().trim());
+        c.setTelephone(inTelephone.getInput().getText().trim());
+        c.setEmail(inEmail.getInput().getText().trim());
+        c.setAdresse(inAdresse.getInput().getText().trim());
         c.setPlafondCredit(plafond);
-        c.setStatut((String) cbStatut.getSelectedItem());
+        c.setStatut((String) inStatut.getInput().getSelectedItem());
 
         try {
             boolean ok = editingId != null ? clientService.modifier(c) : clientService.ajouter(c);
             if (ok) {
                 JOptionPane.showMessageDialog(this, "Client enregistré avec succès !");
                 fermerFormulaire();
-                chargerDonnees(null);
+                appliquerRecherche();
             }
         } catch (BusinessException ex) {
             JOptionPane.showMessageDialog(this, ex.getMessage(), "Règle de Gestion", JOptionPane.WARNING_MESSAGE);
@@ -275,8 +280,7 @@ public class ClientPanel extends JPanel {
         }
     }
 
-    private void ouvrirDialogueReglement() {
-        int idClient = styledTable.getSelectedId();
+    private void ouvrirDialogueReglement(int idClient) {
         if (idClient <= 0) return;
 
         Client client = clientService.getParId(idClient);
@@ -287,23 +291,38 @@ public class ClientPanel extends JPanel {
             return;
         }
 
-        JPanel dialogPanel = new JPanel(new MigLayout("insets 15, wrap 2, gap 10", "[right][grow]", "[][][][]"));
-        dialogPanel.add(new JLabel("Client :"));
-        dialogPanel.add(new JLabel("<html><b>" + client.getNomComplet() + "</b> (ID #" + client.getIdClient() + ")</html>"));
+        JPanel dialogPanel = new JPanel(new MigLayout("insets 14, wrap 1, gapy 10", "[260:340:420, grow, fill]", "[][][][]"));
+        dialogPanel.setBackground(AppColors.mainBg());
 
-        dialogPanel.add(new JLabel("Crédit en cours :"));
-        JLabel lblCreditActuel = new JLabel(String.format(java.util.Locale.US, "%.2f DH", client.getCredit()));
-        lblCreditActuel.setFont(lblCreditActuel.getFont().deriveFont(Font.BOLD));
-        lblCreditActuel.setForeground(new Color(220, 53, 69));
-        dialogPanel.add(lblCreditActuel);
+        JPanel infoCard = AppUIUtils.createCardPanel(new MigLayout("insets 12, wrap 2, gap 8", "[][grow]", "[][]"));
+        JLabel lblClientKey = new JLabel("Client :");
+        lblClientKey.setFont(AppFonts.get(AppFonts.Weight.MEDIUM, 13f));
+        lblClientKey.setForeground(AppColors.secondaryText());
+        JLabel lblClientVal = new JLabel(client.getNomComplet() + " (ID #" + client.getIdClient() + ")");
+        lblClientVal.setFont(AppFonts.get(AppFonts.Weight.SEMIBOLD, 14f));
+        lblClientVal.setForeground(AppColors.mainText());
 
-        JTextField tfMontant = new JTextField(String.format(java.util.Locale.US, "%.2f", client.getCredit()), 10);
-        dialogPanel.add(new JLabel("Montant réglé (DH) *:"));
-        dialogPanel.add(tfMontant, "growx");
+        JLabel lblCreditKey = new JLabel("Crédit en cours :");
+        lblCreditKey.setFont(AppFonts.get(AppFonts.Weight.MEDIUM, 13f));
+        lblCreditKey.setForeground(AppColors.secondaryText());
+        JLabel lblCreditActuel = new JLabel(String.format(Locale.US, "%.2f DH", client.getCredit()));
+        lblCreditActuel.setFont(AppFonts.get(AppFonts.Weight.BOLD, 15f));
+        lblCreditActuel.setForeground(AppColors.danger());
 
-        JComboBox<String> cbMode = new JComboBox<>(new String[]{"ESPECES", "CARTE", "VIREMENT"});
-        dialogPanel.add(new JLabel("Mode de paiement *:"));
-        dialogPanel.add(cbMode, "growx");
+        infoCard.add(lblClientKey);
+        infoCard.add(lblClientVal);
+        infoCard.add(lblCreditKey);
+        infoCard.add(lblCreditActuel);
+        dialogPanel.add(infoCard, "growx");
+
+        AppInput<JTextField> inMontant = AppInput.textField("Montant réglé (DH) *", "0.00");
+        inMontant.getInput().setText(String.format(Locale.US, "%.2f", client.getCredit()));
+
+        AppInput<JComboBox<String>> inMode = AppInput.dropdown("Mode de paiement *", "Choisir...", "ESPECES", "CARTE", "VIREMENT");
+        inMode.getInput().setSelectedIndex(0);
+
+        dialogPanel.add(inMontant, "growx, hmin 60");
+        dialogPanel.add(inMode, "growx, hmin 60");
 
         int res = JOptionPane.showConfirmDialog(
                 this,
@@ -314,13 +333,13 @@ public class ClientPanel extends JPanel {
         );
 
         if (res == JOptionPane.OK_OPTION) {
-            String mStr = tfMontant.getText().trim().replace(',', '.');
+            String mStr = inMontant.getInput().getText().trim().replace(',', '.');
             if (!ValidationUtils.isPositiveNumber(mStr)) {
                 JOptionPane.showMessageDialog(this, "Montant de règlement invalide.", "Erreur", JOptionPane.ERROR_MESSAGE);
                 return;
             }
             BigDecimal montant = new BigDecimal(mStr);
-            String mode = (String) cbMode.getSelectedItem();
+            String mode = (String) inMode.getInput().getSelectedItem();
             int userId = SessionManager.getInstance().isConnecte()
                     ? SessionManager.getInstance().getUtilisateurConnecte().getIdUtilisateur() : 1;
 
@@ -328,7 +347,7 @@ public class ClientPanel extends JPanel {
                 boolean ok = clientService.enregistrerReglement(client.getIdClient(), montant, mode, userId);
                 if (ok) {
                     JOptionPane.showMessageDialog(this, "Règlement de " + montant + " DH enregistré avec succès !", "Succès", JOptionPane.INFORMATION_MESSAGE);
-                    chargerDonnees(null);
+                    appliquerRecherche();
                 }
             } catch (BusinessException ex) {
                 JOptionPane.showMessageDialog(this, ex.getMessage(), "Attention", JOptionPane.WARNING_MESSAGE);
@@ -339,6 +358,7 @@ public class ClientPanel extends JPanel {
     }
 
     private void supprimer(int id) {
+        if (id <= 0) return;
         int choix = JOptionPane.showConfirmDialog(this,
                 "Êtes-vous sûr de vouloir désactiver ce client ?",
                 "Confirmation de désactivation", JOptionPane.YES_NO_OPTION);
@@ -350,26 +370,38 @@ public class ClientPanel extends JPanel {
             } catch (Exception ex) {
                 JOptionPane.showMessageDialog(this, "Erreur lors de la désactivation : " + ex.getMessage(), "Erreur", JOptionPane.ERROR_MESSAGE);
             }
-            chargerDonnees(null);
+            appliquerRecherche();
         }
     }
 
+    @Override
+    public void onGlobalSearch(String query) {
+        this.globalSearchQuery = query != null ? query.trim() : "";
+        appliquerRecherche();
+    }
+
+    @Override
+    public void clearSearchFilter() {
+        this.globalSearchQuery = "";
+    }
+
     private void appliquerRecherche() {
-        String keyword = searchField.getText().trim();
-        chargerDonnees(keyword.isEmpty() ? null : keyword);
+        String keyword = !globalSearchQuery.isEmpty() ? globalSearchQuery : null;
+        chargerDonnees(keyword);
     }
 
     public void chargerDonnees() {
-        chargerDonnees(null);
+        appliquerRecherche();
     }
 
     private void chargerDonnees(String keyword) {
         List<Client> data = keyword != null && !keyword.isEmpty() ? clientService.rechercher(keyword) : clientService.getTous();
-        styledTable.setData(data.stream().map(c -> new Object[]{
-            c.getIdClient(), c.getNom(), c.getPrenom(), c.getTelephone(), c.getEmail(),
-            c.getAdresse(), String.format(java.util.Locale.US, "%.2f", c.getCredit()),
-            String.format(java.util.Locale.US, "%.2f", c.getPlafondCreditDouble()),
-            c.getStatut()
+        AppUIUtils.setTableData(styledTable, data.stream().map(c -> new Object[]{
+                c.getIdClient(), c.getNom(), c.getPrenom(), c.getTelephone(), c.getEmail(),
+                c.getAdresse(), String.format(Locale.US, "%.2f", c.getCredit()),
+                String.format(Locale.US, "%.2f", c.getPlafondCreditDouble()),
+                c.getStatut()
         }).toArray(Object[][]::new));
+        btnReglement.setEnabled(AppUIUtils.getSelectedId(styledTable) > 0);
     }
 }

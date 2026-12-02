@@ -10,6 +10,7 @@ import com.epharmacy.util.SessionManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -72,10 +73,15 @@ public class AuthService {
      */
     public long getRemainingLockSeconds(String login) {
         if (login == null) return 0;
-        AttemptInfo info = failedAttempts.get(login.toLowerCase().trim());
+        String key = login.toLowerCase().trim();
+        AttemptInfo info = failedAttempts.get(key);
         if (info != null && info.lockUntil != null) {
-            long remaining = info.lockUntil.getEpochSecond() - Instant.now().getEpochSecond();
-            return Math.max(0, remaining);
+            Instant now = Instant.now();
+            if (now.isBefore(info.lockUntil)) {
+                long millis = Duration.between(now, info.lockUntil).toMillis();
+                return Math.max(1L, (millis + 999L) / 1000L);
+            }
+            failedAttempts.remove(key);
         }
         return 0;
     }
@@ -87,7 +93,8 @@ public class AuthService {
         if (login == null || login.isBlank()) {
             return null;
         }
-        String key = login.toLowerCase().trim();
+        String trimmedLogin = login.trim();
+        String key = trimmedLogin.toLowerCase();
 
         if (isLocked(key)) {
             long seconds = getRemainingLockSeconds(key);
@@ -95,14 +102,14 @@ public class AuthService {
             throw new UnauthorizedException("Compte temporairement verrouillé suite à de trop nombreuses tentatives. Réessayez dans " + seconds + " secondes.");
         }
 
-        Utilisateur u = utilisateurDAO.findByLogin(login);
+        Utilisateur u = utilisateurDAO.findByLogin(trimmedLogin);
         if (u == null) {
             recordFailedAttempt(key, null);
             return null;
         }
 
         if (!"ACTIF".equalsIgnoreCase(u.getStatut())) {
-            logger.warn("Tentative de connexion sur un compte inactif : {}", login);
+            logger.warn("Tentative de connexion sur un compte inactif : {}", trimmedLogin);
             auditLogDAO.insert(new AuditLog(u.getIdUtilisateur(), "CONNEXION_REFUSEE", "UTILISATEUR", u.getIdUtilisateur(), "Compte inactif"));
             throw new UnauthorizedException("Ce compte est inactif. Veuillez contacter votre administrateur.");
         }

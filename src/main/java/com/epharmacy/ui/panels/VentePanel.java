@@ -8,37 +8,44 @@ import com.epharmacy.model.*;
 import com.epharmacy.print.FacturePrintable;
 import com.epharmacy.print.PrintPreviewDialog;
 import com.epharmacy.print.TicketPrintable;
+import com.epharmacy.security.AccessControl;
 import com.epharmacy.service.StockService;
 import com.epharmacy.service.VenteService;
-import com.epharmacy.ui.components.StyledTable;
+import com.epharmacy.theme.AppColors;
+import com.epharmacy.theme.AppFonts;
+import com.epharmacy.ui.components.AppButton;
+import com.epharmacy.ui.components.AppUIUtils;
+import com.epharmacy.ui.components.input.AppInput;
+import com.epharmacy.ui.components.table.AppTable;
+import com.epharmacy.ui.layout.SearchablePage;
 import com.epharmacy.util.SessionManager;
 import com.epharmacy.util.ValidationUtils;
+import com.formdev.flatlaf.FlatClientProperties;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.*;
-import javax.swing.border.TitledBorder;
-import javax.swing.event.ListSelectionEvent;
-import javax.swing.event.ListSelectionListener;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Panneau de gestion des Ventes (Point de Vente POS et Historique).
- * Aligné à 100% sur l'architecture visuelle et le pattern UX d'ApprovisionnementPanel :
  * <ul>
  *     <li>Layout parent rétractable {@code hidemode 3} avec expansion verticale totale du tableau</li>
- *     <li>Toolbar supérieure avec bouton vert "+ Nouvelle Vente", bouton rouge "Annuler la Vente" et réimpressions</li>
- *     <li>Formulaire inline collapsible avec barre de saisie compacte, tableau de panier et pied d'action</li>
+ *     <li>Toolbar supérieure avec "+ Nouvelle Vente", "Annuler la Vente" et réimpressions</li>
+ *     <li>Formulaire inline collapsible avec barre de saisie compacte, panier AppTable et pied d'action</li>
  *     <li>Validation FEFO atomique, vérification ordonnance et blocage modification P.U. pour EMPLOYE</li>
  * </ul>
  *
  * @author E-PHARMACIE
- * @version 3.0
+ * @version 4.0
  */
-public class VentePanel extends JPanel {
+public class VentePanel extends JPanel implements SearchablePage {
 
     private final VenteService venteService = new VenteService();
     private final StockService stockService = new StockService();
@@ -47,26 +54,29 @@ public class VentePanel extends JPanel {
     private final ParametresSocieteDAO parametresDAO = new ParametresSocieteDAO();
 
     // Toolbar supérieure
-    private JButton btnNouvelleVente;
-    private JButton btnAnnulerVente;
-    private JButton btnPrintTicket;
-    private JButton btnPrintFacture;
+    private AppButton btnNouvelleVente;
+    private AppButton btnAnnulerVente;
+    private AppButton btnPrintTicket;
+    private AppButton btnPrintFacture;
 
     // Formulaire Inline Collapsible
     private JPanel formPanel;
+    private JLabel formTitle;
     private JComboBox<String> cbClient;
     private List<Client> clients = new ArrayList<>();
     private JComboBox<MedicamentItem> cbMedicament;
-    private JTextField tfQte;
-    private JTextField tfPrix;
-    private JComboBox<String> cbPaiement;
+    private AppInput<JTextField> inQte;
+    private AppInput<JTextField> inPrix;
+    private AppInput<JComboBox<String>> inPaiement;
     private DefaultTableModel cartModel;
-    private JTable cartTable;
+    private AppTable cartAppTable;
     private JLabel lblTotal;
     private final List<CartItem> cartItems = new ArrayList<>();
+    private boolean refreshingCombos = false;
+    private String globalSearchQuery = "";
 
     // Table Historique principale
-    private StyledTable historyTable;
+    private AppTable historyTable;
 
     public VentePanel() {
         initUI();
@@ -74,203 +84,216 @@ public class VentePanel extends JPanel {
     }
 
     private void initUI() {
-        setLayout(new MigLayout("fill, insets 20, hidemode 3", "[grow, fill, 0::]", "[]12[]12[grow, fill]"));
+        JPanel body = AppUIUtils.wrapWithAppPage(
+                this,
+                "Ventes",
+                "Point de vente et historique des opérations commerciales.",
+                new MigLayout("fill, insets 0, hidemode 3", "[grow, fill, 0::]", "[]16[]16[grow, fill]")
+        );
 
         // ==========================================
-        // 1. TOOLBAR SUPÉRIEURE
+        // 1. TOOLBAR SUPÉRIEURE (wrapping responsive, zéro troncature)
         // ==========================================
-        JPanel header = new JPanel(new MigLayout("insets 0, fillx", "[grow][right]", "[]"));
-        header.setOpaque(false);
-
-        JLabel title = new JLabel("Ventes");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 20f));
-        header.add(title, "grow");
-
-        JPanel actionButtons = new JPanel(new MigLayout("insets 0, gap 8", "[][][][]", "[]"));
-        actionButtons.setOpaque(false);
-
-        btnNouvelleVente = new JButton("+ Nouvelle Vente");
-        btnNouvelleVente.setBackground(new Color(40, 167, 69));
-        btnNouvelleVente.setForeground(Color.WHITE);
-        btnNouvelleVente.setFont(btnNouvelleVente.getFont().deriveFont(Font.BOLD, 12f));
-        btnNouvelleVente.setMargin(new Insets(4, 10, 4, 10));
+        btnNouvelleVente = new AppButton("+ Nouvelle Vente", AppButton.Type.PRIMARY);
         btnNouvelleVente.addActionListener(e -> ouvrirFormulaireNouvelleVente());
-        actionButtons.add(btnNouvelleVente);
 
-        btnAnnulerVente = new JButton("Annuler la Vente");
-        btnAnnulerVente.setBackground(new Color(220, 53, 69));
-        btnAnnulerVente.setForeground(Color.WHITE);
-        btnAnnulerVente.setFont(btnAnnulerVente.getFont().deriveFont(Font.BOLD, 12f));
-        btnAnnulerVente.setMargin(new Insets(4, 10, 4, 10));
+        btnAnnulerVente = AppUIUtils.createDangerButton("Annuler la Vente");
         btnAnnulerVente.setEnabled(false);
         btnAnnulerVente.addActionListener(e -> annulerVenteSelectionnee());
-        actionButtons.add(btnAnnulerVente);
 
-        btnPrintTicket = new JButton("Imprimer Ticket");
-        btnPrintTicket.setMargin(new Insets(4, 10, 4, 10));
+        btnPrintTicket = new AppButton("Imprimer Ticket", AppButton.Type.SECONDARY);
         btnPrintTicket.setEnabled(false);
         btnPrintTicket.addActionListener(e -> imprimerTicketHistorique());
-        actionButtons.add(btnPrintTicket);
 
-        btnPrintFacture = new JButton("Imprimer Facture");
-        btnPrintFacture.setMargin(new Insets(4, 10, 4, 10));
+        btnPrintFacture = new AppButton("Imprimer Facture", AppButton.Type.SECONDARY);
         btnPrintFacture.setEnabled(false);
         btnPrintFacture.addActionListener(e -> imprimerFactureHistorique());
-        actionButtons.add(btnPrintFacture);
 
-        header.add(actionButtons, "right");
-        add(header, "growx, wrap");
+        JPanel actionButtons = AppUIUtils.createWrappingToolbar(btnNouvelleVente, btnAnnulerVente, btnPrintTicket, btnPrintFacture);
+        body.add(actionButtons, "growx, wmin 0, wrap");
 
         // ==========================================
-        // 2. FORMULAIRE INLINE COLLAPSIBLE (hidemode 3)
+        // 2. FORMULAIRE INLINE COLLAPSIBLE (hidemode 3, 2 lignes équilibrées)
         // ==========================================
-        formPanel = new JPanel(new MigLayout("fillx, insets 10", "[grow, fill, 0::]", "[]8[]10[]10[]"));
-        formPanel.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(new Color(40, 167, 69), 1),
-                "Nouvelle Vente",
-                TitledBorder.LEFT, TitledBorder.TOP,
-                getFont().deriveFont(Font.BOLD, 13f),
-                new Color(40, 167, 69)
-        ));
+        formPanel = AppUIUtils.createCardPanel(new MigLayout("fillx, insets 14 16 14 16", "[grow, fill, 0::]", "[]10[]8[]10[]10[]"));
         formPanel.setVisible(false);
 
+        formTitle = new JLabel("Nouvelle Vente");
+        formTitle.setFont(AppFonts.get(AppFonts.Weight.SEMIBOLD, 15f));
+        formTitle.setForeground(AppColors.mainColor());
+        formPanel.add(formTitle, "growx, wrap");
+
         // Ligne 1 : Client, Médicament, Paiement
-        JPanel row1 = new JPanel(new MigLayout("insets 0, fillx", "[]8[grow, fill, 180::]15[]8[grow, fill, 220::]15[]8[130!]", "[]"));
+        JPanel row1 = new JPanel(new MigLayout("insets 0, fillx", "[grow, fill, 0::]12[grow, fill, 0::]12[grow 0, fill, 120::160]", "[]"));
         row1.setOpaque(false);
 
         cbClient = new JComboBox<>();
-        row1.add(new JLabel("Client :"));
-        row1.add(cbClient, "growx");
+        AppUIUtils.styleComboBox(cbClient);
+        row1.add(wrapLabeledCombo("Client", cbClient), "growx, wmin 110, hmin 54");
 
         cbMedicament = new JComboBox<>();
-        row1.add(new JLabel("Médicament :"));
-        row1.add(cbMedicament, "growx");
+        AppUIUtils.styleComboBox(cbMedicament);
+        cbMedicament.addActionListener(e -> {
+            if (refreshingCombos) return;
+            MedicamentItem sel = (MedicamentItem) cbMedicament.getSelectedItem();
+            if (sel != null && sel.medicament != null) {
+                inPrix.getInput().setText(String.format(Locale.US, "%.2f", sel.medicament.getPrixVentePublic()));
+            }
+        });
+        row1.add(wrapLabeledCombo("Médicament", cbMedicament), "growx, wmin 110, hmin 54");
 
-        cbPaiement = new JComboBox<>(new String[]{"ESPECES", "CARTE", "CREDIT"});
-        row1.add(new JLabel("Paiement :"));
-        row1.add(cbPaiement, "w 130!");
+        inPaiement = AppInput.dropdown("Paiement", "Mode", "ESPECES", "CARTE", "CREDIT");
+        inPaiement.getInput().setSelectedIndex(0);
+        row1.add(inPaiement, "growx, wmin 110, hmin 54");
 
-        formPanel.add(row1, "growx, wrap");
+        formPanel.add(row1, "growx, wmin 0, wrap");
 
         // Ligne 2 : Qté, P.U., Bouton Ajouter
-        JPanel row2 = new JPanel(new MigLayout("insets 0, fillx", "[]8[80!]15[]8[100!]push[]", "[]"));
+        JPanel row2 = new JPanel(new MigLayout("insets 0, fillx", "[grow, fill, 110::]12[grow, fill, 110::]12[]", "[]"));
         row2.setOpaque(false);
 
-        tfQte = new JTextField("1", 5);
-        row2.add(new JLabel("Qté :"));
-        row2.add(tfQte, "w 80!");
+        inQte = AppInput.textField("Qté *", "1");
+        inQte.getInput().setText("1");
+        row2.add(inQte, "growx, wmin 110, hmin 54");
 
-        tfPrix = new JTextField(6);
-        // Protection rôle : Si EMPLOYE, interdiction de modifier le prix unitaire
-        boolean isEmploye = SessionManager.getInstance().isConnecte()
-                && "EMPLOYE".equalsIgnoreCase(SessionManager.getInstance().getUtilisateurConnecte().getRole());
-        tfPrix.setEditable(!isEmploye);
-        if (isEmploye) {
-            tfPrix.setToolTipText("Modification du prix réservée aux pharmaciens et administrateurs");
-        }
+        inPrix = AppInput.textField("P.U. (DH) *", "0.00");
+        appliquerRestrictionPrixEmploye();
+        row2.add(inPrix, "growx, wmin 110, hmin 54");
 
-        row2.add(new JLabel("P.U. (DH) :"));
-        row2.add(tfPrix, "w 100!");
-
-        JButton btnAdd = new JButton("+ Ajouter");
-        btnAdd.setBackground(new Color(0, 123, 255)); // #007BFF
-        btnAdd.setForeground(Color.WHITE);
-        btnAdd.setFont(btnAdd.getFont().deriveFont(Font.BOLD, 12f));
-        btnAdd.setMargin(new Insets(4, 15, 4, 15));
+        AppButton btnAdd = new AppButton("+ Ajouter", AppButton.Type.PRIMARY);
         btnAdd.addActionListener(e -> ajouterAuPanier());
-        row2.add(btnAdd, "right");
+        row2.add(btnAdd, "bottom, h 34!");
 
-        formPanel.add(row2, "growx, wrap");
+        formPanel.add(row2, "growx, wmin 0, wrap");
 
         // Ligne 3 : Tableau des articles du panier
-        cartModel = new DefaultTableModel(
-                new String[]{"Médicament", "ID Méd.", "Qté", "P.U. Vente (DH)", "Sous-Total (DH)"}, 0
-        ) {
-            @Override
-            public boolean isCellEditable(int r, int c) {
-                return false;
-            }
-        };
-        cartTable = new JTable(cartModel);
-        cartTable.setRowHeight(26);
-        JScrollPane scrollCart = new JScrollPane(cartTable);
-        formPanel.add(scrollCart, "growx, h 130:150:200, wrap");
+        cartModel = AppUIUtils.createReadOnlyModel(
+                "Médicament", "ID Méd.", "Qté", "P.U. Vente (DH)", "Sous-Total (DH)"
+        );
+        cartAppTable = new AppTable(cartModel);
+        AppUIUtils.setColumnWidths(cartAppTable, 210, 75, 85, 120, 120);
+        AppUIUtils.preserveSelectionOnClicks(cartAppTable);
+        formPanel.add(cartAppTable, "growx, wmin 0, h 110:132:155, wrap");
 
         // Ligne 4 : Pied du formulaire avec Total et Actions
-        JPanel formBottom = new JPanel(new MigLayout("insets 0, fillx", "[]15[grow]push[]8[]", "[]"));
+        JPanel formBottom = new JPanel(new MigLayout("insets 2 0 0 0, fillx", "[]12[grow, 0::][]", "[center]"));
         formBottom.setOpaque(false);
 
-        JButton btnRemove = new JButton("Retirer la ligne");
-        btnRemove.setMargin(new Insets(4, 10, 4, 10));
+        AppButton btnRemove = new AppButton("Retirer la ligne", AppButton.Type.SECONDARY);
         btnRemove.addActionListener(e -> retirerDuPanier());
-        formBottom.add(btnRemove);
+        formBottom.add(btnRemove, "aligny center");
 
         lblTotal = new JLabel("Total : 0.00 DH");
-        lblTotal.setFont(lblTotal.getFont().deriveFont(Font.BOLD, 14f));
-        lblTotal.setForeground(new Color(24, 76, 120));
-        formBottom.add(lblTotal, "growx");
+        lblTotal.setFont(AppFonts.get(AppFonts.Weight.BOLD, 14f));
+        lblTotal.setForeground(AppColors.mainColor());
+        formBottom.add(lblTotal, "growx, wmin 0, aligny center");
 
-        JButton btnValider = new JButton("Valider la Vente");
-        btnValider.setBackground(new Color(40, 167, 69));
-        btnValider.setForeground(Color.WHITE);
-        btnValider.setFont(btnValider.getFont().deriveFont(Font.BOLD, 12f));
-        btnValider.setMargin(new Insets(4, 12, 4, 12));
-        btnValider.addActionListener(e -> validerVente());
-        formBottom.add(btnValider);
-
-        JButton btnAnnuler = new JButton("Annuler");
-        btnAnnuler.setMargin(new Insets(4, 12, 4, 12));
+        AppButton btnAnnuler = new AppButton("Annuler", AppButton.Type.SECONDARY);
         btnAnnuler.addActionListener(e -> fermerFormulaire());
-        formBottom.add(btnAnnuler);
 
-        formPanel.add(formBottom, "growx");
+        AppButton btnValider = new AppButton("Valider la Vente", AppButton.Type.PRIMARY);
+        btnValider.addActionListener(e -> validerVente());
 
-        add(formPanel, "growx, wrap");
+        JPanel formActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        formActions.setOpaque(false);
+        formActions.add(btnAnnuler);
+        formActions.add(btnValider);
+        formBottom.add(formActions, "right, aligny center");
+
+        formPanel.add(formBottom, "growx, wmin 0");
+        body.add(formPanel, "growx, wmin 0, wrap");
 
         // ==========================================
         // 3. TABLE PRINCIPALE DE L'HISTORIQUE DES VENTES
         // ==========================================
-        historyTable = new StyledTable(new String[]{"ID", "Date", "Client", "Montant (DH)", "Paiement", "Statut"});
-        historyTable.getTable().getSelectionModel().addListSelectionListener(new ListSelectionListener() {
-            @Override
-            public void valueChanged(ListSelectionEvent e) {
-                if (!e.getValueIsAdjusting()) {
-                    mettreAJourBoutonsActions();
-                }
+        historyTable = new AppTable(AppUIUtils.createReadOnlyModel(
+                "ID", "Date", "Client", "Montant (DH)", "Paiement", "Statut"
+        ));
+        AppUIUtils.setColumnWidths(historyTable, 55, 150, 200, 125, 115, 130);
+        AppUIUtils.installBadgeColumn(historyTable, 5, AppUIUtils::statusColor);
+        AppUIUtils.preserveSelectionOnClicks(historyTable, btnAnnulerVente, btnPrintTicket, btnPrintFacture, btnNouvelleVente);
+
+        historyTable.getTable().getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                mettreAJourBoutonsActions();
             }
         });
-        add(historyTable, "grow, push");
+        body.add(historyTable, "grow, push, wmin 0, h 0::");
+    }
+
+    private void appliquerRestrictionPrixEmploye() {
+        boolean isEmploye = SessionManager.getInstance().isConnecte()
+                && "EMPLOYE".equalsIgnoreCase(SessionManager.getInstance().getUtilisateurConnecte().getRole());
+        inPrix.getInput().setEditable(!isEmploye);
+        if (isEmploye) {
+            inPrix.getInput().setBackground(AppColors.mainBg());
+            inPrix.getInput().setToolTipText("Modification du prix réservée aux pharmaciens et administrateurs");
+        } else {
+            inPrix.getInput().setBackground(AppColors.lightElement());
+            inPrix.getInput().setToolTipText(null);
+        }
+    }
+
+    private JPanel wrapLabeledCombo(String labelText, JComboBox<?> combo) {
+        JPanel wrapper = new JPanel(new MigLayout("insets 0, fillx, wrap 1, gapy 4px", "[grow, fill, 110::]"));
+        wrapper.setOpaque(false);
+        wrapper.setMinimumSize(new Dimension(110, 54));
+        wrapper.setPreferredSize(new Dimension(200, 54));
+        JLabel label = new JLabel(labelText);
+        label.putClientProperty(FlatClientProperties.STYLE_CLASS, "eph-input-label");
+        label.setFont(AppFonts.get(AppFonts.Weight.MEDIUM, 12f));
+        label.setForeground(AppColors.secondaryText());
+        wrapper.add(label, "growx");
+        wrapper.add(combo, "growx, wmin 110, h 34!");
+        return wrapper;
+    }
+
+    @Override
+    public void updateUI() {
+        super.updateUI();
+        if (UIManager.getColor("EPharmacy.mainColor") == null) {
+            return;
+        }
+        if (formTitle != null) {
+            formTitle.setForeground(AppColors.mainColor());
+        }
+        if (lblTotal != null) {
+            lblTotal.setForeground(AppColors.mainColor());
+        }
+        if (inPrix != null) {
+            appliquerRestrictionPrixEmploye();
+        }
     }
 
     private void chargerClientsEtMedicaments() {
-        cbClient.removeAllItems();
-        cbClient.addItem("-- Vente comptoir --");
-        clients = clientDAO.findAll();
-        for (Client c : clients) {
-            cbClient.addItem(c.getPrenom() + " " + c.getNom() + " (ID:" + c.getIdClient() + ")");
-        }
-
-        cbMedicament.removeAllItems();
-        List<Medicament> meds = medicamentDAO.findAll();
-        for (Medicament m : meds) {
-            if (m.getQuantiteDisponible() > 0 && "COMMERCIALISE".equalsIgnoreCase(m.getStatut())) {
-                cbMedicament.addItem(new MedicamentItem(m));
+        refreshingCombos = true;
+        try {
+            cbClient.removeAllItems();
+            cbClient.addItem("-- Vente comptoir --");
+            clients = clientDAO.findAll();
+            for (Client c : clients) {
+                cbClient.addItem(c.getPrenom() + " " + c.getNom() + " (ID:" + c.getIdClient() + ")");
             }
-        }
 
-        cbMedicament.addActionListener(e -> {
-            MedicamentItem sel = (MedicamentItem) cbMedicament.getSelectedItem();
-            if (sel != null && sel.medicament != null) {
-                tfPrix.setText(String.format(java.util.Locale.US, "%.2f", sel.medicament.getPrixVentePublic()));
+            cbMedicament.removeAllItems();
+            List<Medicament> meds = medicamentDAO.findAll();
+            for (Medicament m : meds) {
+                if (m.getQuantiteDisponible() > 0 && "COMMERCIALISE".equalsIgnoreCase(m.getStatut())) {
+                    cbMedicament.addItem(new MedicamentItem(m));
+                }
             }
-        });
+        } finally {
+            refreshingCombos = false;
+        }
 
         if (cbMedicament.getItemCount() > 0) {
             cbMedicament.setSelectedIndex(0);
             MedicamentItem sel = (MedicamentItem) cbMedicament.getSelectedItem();
             if (sel != null && sel.medicament != null) {
-                tfPrix.setText(String.format(java.util.Locale.US, "%.2f", sel.medicament.getPrixVentePublic()));
+                inPrix.getInput().setText(String.format(Locale.US, "%.2f", sel.medicament.getPrixVentePublic()));
             }
+        } else {
+            inPrix.getInput().setText("");
         }
     }
 
@@ -278,13 +301,10 @@ public class VentePanel extends JPanel {
         chargerClientsEtMedicaments();
         cartItems.clear();
         cartModel.setRowCount(0);
-        tfQte.setText("1");
-        cbPaiement.setSelectedIndex(0);
+        inQte.getInput().setText("1");
+        inPaiement.getInput().setSelectedIndex(0);
         majTotal();
-
-        boolean isEmploye = SessionManager.getInstance().isConnecte()
-                && "EMPLOYE".equalsIgnoreCase(SessionManager.getInstance().getUtilisateurConnecte().getRole());
-        tfPrix.setEditable(!isEmploye);
+        appliquerRestrictionPrixEmploye();
 
         formPanel.setVisible(true);
         revalidate();
@@ -325,17 +345,17 @@ public class VentePanel extends JPanel {
             }
         }
 
-        String qteStr = tfQte.getText().trim();
-        String prixStr = tfPrix.getText().trim().replace(',', '.');
+        String qteStr = inQte.getInput().getText().trim();
+        String prixStr = inPrix.getInput().getText().trim().replace(',', '.');
 
         if (!ValidationUtils.isPositiveInteger(qteStr)) {
             JOptionPane.showMessageDialog(this, "La quantité doit être un entier strictement positif.", "Erreur de saisie", JOptionPane.ERROR_MESSAGE);
-            tfQte.requestFocus();
+            inQte.getInput().requestFocus();
             return;
         }
         if (!ValidationUtils.isPositiveNumber(prixStr)) {
             JOptionPane.showMessageDialog(this, "Le prix unitaire doit être un nombre positif.", "Erreur de saisie", JOptionPane.ERROR_MESSAGE);
-            tfPrix.requestFocus();
+            inPrix.getInput().requestFocus();
             return;
         }
 
@@ -379,11 +399,11 @@ public class VentePanel extends JPanel {
 
         rafraichirTableauPanier();
         majTotal();
-        tfQte.setText("1");
+        inQte.getInput().setText("1");
     }
 
     private void retirerDuPanier() {
-        int row = cartTable.getSelectedRow();
+        int row = cartAppTable.getTable().getSelectedRow();
         if (row >= 0 && row < cartItems.size()) {
             cartItems.remove(row);
             rafraichirTableauPanier();
@@ -401,15 +421,18 @@ public class VentePanel extends JPanel {
                     medLabel,
                     it.idMedicament,
                     it.quantite,
-                    String.format(java.util.Locale.US, "%.2f", it.prixUnitaireVente),
-                    String.format(java.util.Locale.US, "%.2f", it.getSousTotal())
+                    String.format(Locale.US, "%.2f", it.prixUnitaireVente),
+                    String.format(Locale.US, "%.2f", it.getSousTotal())
             });
         }
     }
 
     private void majTotal() {
-        double total = cartItems.stream().mapToDouble(CartItem::getSousTotal).sum();
-        lblTotal.setText("Total : " + String.format(java.util.Locale.US, "%.2f", total) + " DH");
+        BigDecimal total = cartItems.stream()
+                .map(CartItem::getSousTotalBD)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+        lblTotal.setText("Total : " + String.format(Locale.US, "%.2f", total.doubleValue()) + " DH");
     }
 
     private void validerVente() {
@@ -418,7 +441,7 @@ public class VentePanel extends JPanel {
             return;
         }
 
-        String modePaiement = (String) cbPaiement.getSelectedItem();
+        String modePaiement = (String) inPaiement.getInput().getSelectedItem();
         int clientIdx = cbClient.getSelectedIndex();
         Client selectedClient = null;
 
@@ -480,7 +503,7 @@ public class VentePanel extends JPanel {
     }
 
     private void annulerVenteSelectionnee() {
-        int idVente = historyTable.getSelectedId();
+        int idVente = AppUIUtils.getSelectedId(historyTable);
         if (idVente <= 0) return;
 
         Vente v = venteService.getVenteParId(idVente);
@@ -514,68 +537,52 @@ public class VentePanel extends JPanel {
     private void proposerImpression(Vente vente, List<LigneVente> lignes, Client client) {
         Window parent = SwingUtilities.getWindowAncestor(this);
         JDialog dialog = new JDialog(parent, "Confirmation de Vente", Dialog.ModalityType.APPLICATION_MODAL);
-        dialog.setLayout(new MigLayout("fill, insets 20", "[grow, fill]", "[]12[]18[]"));
-        dialog.setMinimumSize(new Dimension(560, 220));
-        dialog.setSize(580, 235);
-        dialog.setResizable(false);
+        dialog.setLayout(new MigLayout("fill, insets 20", "[grow, fill, 0::]", "[]12[]16[]"));
+        dialog.getContentPane().setBackground(AppColors.mainBg());
+        Rectangle screenBounds = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        int dlgW = Math.min(680, (int) (screenBounds.width * 0.88));
+        int dlgH = Math.min(280, (int) (screenBounds.height * 0.82));
+        dialog.setMinimumSize(new Dimension(Math.min(520, dlgW), Math.min(230, dlgH)));
+        dialog.setSize(dlgW, dlgH);
+        dialog.setResizable(true);
         dialog.setLocationRelativeTo(this);
 
-        // Header / Info de confirmation
-        JPanel headerPanel = new JPanel(new MigLayout("insets 0", "[grow]", "[]4[]"));
-        headerPanel.setOpaque(false);
+        JPanel headerPanel = AppUIUtils.createCardPanel(new MigLayout("insets 14 16 14 16, wrap 1, gapy 6", "[grow, fill, 0::]", "[]4[]"));
 
         JLabel lblTitle = new JLabel("Vente enregistrée avec succès !");
-        lblTitle.setFont(lblTitle.getFont().deriveFont(Font.BOLD, 17f));
-        lblTitle.setForeground(new Color(40, 167, 69));
-        headerPanel.add(lblTitle, "wrap");
+        lblTitle.setFont(AppFonts.get(AppFonts.Weight.BOLD, 16f));
+        lblTitle.setForeground(AppColors.success());
+        headerPanel.add(lblTitle);
 
-        JLabel lblMontant = new JLabel(String.format(java.util.Locale.US, "Montant total réglé : %.2f DH", vente.getMontantTotal()));
-        lblMontant.setFont(lblMontant.getFont().deriveFont(Font.BOLD, 14f));
+        JLabel lblMontant = new JLabel(String.format(Locale.US, "Montant total réglé : %.2f DH", vente.getMontantTotal()));
+        lblMontant.setFont(AppFonts.get(AppFonts.Weight.SEMIBOLD, 14f));
+        lblMontant.setForeground(AppColors.mainText());
         headerPanel.add(lblMontant);
 
-        dialog.add(headerPanel, "wrap");
+        dialog.add(headerPanel, "growx, wrap");
 
         JLabel lblPrompt = new JLabel("Souhaitez-vous imprimer un document justificatif pour cette vente ?");
-        lblPrompt.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        lblPrompt.setFont(AppFonts.get(AppFonts.Weight.REGULAR, 14f));
+        lblPrompt.setForeground(AppColors.secondaryText());
         dialog.add(lblPrompt, "wrap");
 
-        // Boutons d'action espacés avec Insets(8, 16, 8, 16)
-        JPanel btnPanel = new JPanel(new MigLayout("insets 0, fillx", "[grow]push[]10[]10[]", "[]"));
-        btnPanel.setOpaque(false);
-
-        JButton btnTicket = new JButton("Imprimer Ticket de Caisse");
-        btnTicket.setBackground(new Color(23, 162, 184)); // Cyan/Info
-        btnTicket.setForeground(Color.WHITE);
-        btnTicket.setFont(btnTicket.getFont().deriveFont(Font.BOLD, 12f));
-        btnTicket.setMargin(new Insets(8, 16, 8, 16));
-        btnTicket.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        AppButton btnTicket = new AppButton("Imprimer Ticket de Caisse", AppButton.Type.SECONDARY);
         btnTicket.addActionListener(e -> {
             dialog.dispose();
             imprimerTicket(vente, lignes);
         });
 
-        JButton btnFacture = new JButton("Imprimer Facture (A4)");
-        btnFacture.setBackground(new Color(40, 167, 69)); // Vert/Succès
-        btnFacture.setForeground(Color.WHITE);
-        btnFacture.setFont(btnFacture.getFont().deriveFont(Font.BOLD, 12f));
-        btnFacture.setMargin(new Insets(8, 16, 8, 16));
-        btnFacture.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        AppButton btnFacture = new AppButton("Imprimer Facture (A4)", AppButton.Type.PRIMARY);
         btnFacture.addActionListener(e -> {
             dialog.dispose();
             imprimerFacture(vente, lignes, client);
         });
 
-        JButton btnFermer = new JButton("Fermer");
-        btnFermer.setFont(btnFermer.getFont().deriveFont(Font.PLAIN, 12f));
-        btnFermer.setMargin(new Insets(8, 16, 8, 16));
-        btnFermer.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        AppButton btnFermer = new AppButton("Fermer", AppButton.Type.SECONDARY);
         btnFermer.addActionListener(e -> dialog.dispose());
 
-        btnPanel.add(btnTicket);
-        btnPanel.add(btnFacture);
-        btnPanel.add(btnFermer);
-
-        dialog.add(btnPanel, "growx");
+        JPanel btnPanel = AppUIUtils.createWrappingToolbar(btnTicket, btnFacture, btnFermer);
+        dialog.add(btnPanel, "growx, wmin 0");
         dialog.setVisible(true);
     }
 
@@ -604,7 +611,7 @@ public class VentePanel extends JPanel {
     }
 
     private void imprimerTicketHistorique() {
-        int idVente = historyTable.getSelectedId();
+        int idVente = AppUIUtils.getSelectedId(historyTable);
         if (idVente <= 0) return;
         Vente v = venteService.getVenteParId(idVente);
         if (v == null) return;
@@ -613,7 +620,7 @@ public class VentePanel extends JPanel {
     }
 
     private void imprimerFactureHistorique() {
-        int idVente = historyTable.getSelectedId();
+        int idVente = AppUIUtils.getSelectedId(historyTable);
         if (idVente <= 0) return;
         Vente v = venteService.getVenteParId(idVente);
         if (v == null) return;
@@ -623,17 +630,28 @@ public class VentePanel extends JPanel {
     }
 
     private void mettreAJourBoutonsActions() {
-        int idVente = historyTable.getSelectedId();
+        int idVente = AppUIUtils.getSelectedId(historyTable);
         boolean hasSelection = idVente > 0;
         btnPrintTicket.setEnabled(hasSelection);
         btnPrintFacture.setEnabled(hasSelection);
 
         boolean canCancel = false;
-        if (hasSelection) {
+        if (hasSelection && AccessControl.hasRole("ADMIN", "PHARMACIEN")) {
             Vente v = venteService.getVenteParId(idVente);
             canCancel = (v != null && "VALIDEE".equalsIgnoreCase(v.getStatut()));
         }
         btnAnnulerVente.setEnabled(canCancel);
+    }
+
+    @Override
+    public void onGlobalSearch(String query) {
+        this.globalSearchQuery = query != null ? query.trim() : "";
+        chargerHistorique();
+    }
+
+    @Override
+    public void clearSearchFilter() {
+        this.globalSearchQuery = "";
     }
 
     public void chargerDonnees() {
@@ -642,12 +660,22 @@ public class VentePanel extends JPanel {
 
     public void chargerHistorique() {
         List<Vente> ventes = venteService.getToutesLesVentes();
-        historyTable.setData(ventes.stream().map(v -> new Object[]{
+        if (!globalSearchQuery.isBlank()) {
+            String kw = globalSearchQuery.toLowerCase(Locale.ROOT);
+            ventes = ventes.stream()
+                    .filter(v -> String.valueOf(v.getIdVente()).contains(kw)
+                            || (v.getNomClient() != null && v.getNomClient().toLowerCase(Locale.ROOT).contains(kw))
+                            || (v.getModePaiement() != null && v.getModePaiement().toLowerCase(Locale.ROOT).contains(kw))
+                            || (v.getStatut() != null && v.getStatut().toLowerCase(Locale.ROOT).contains(kw)))
+                    .toList();
+        }
+        AppUIUtils.setTableData(historyTable, ventes.stream().map(v -> new Object[]{
                 v.getIdVente(),
                 v.getDateVente() != null ? ValidationUtils.formatDateTime(v.getDateVente()) : "",
                 v.getNomClient() != null ? v.getNomClient() : "Comptoir",
-                String.format(java.util.Locale.US, "%.2f", v.getMontantTotal()),
-                v.getModePaiement(), v.getStatut()
+                String.format(Locale.US, "%.2f", v.getMontantTotal()),
+                v.getModePaiement(),
+                v.getStatut()
         }).toArray(Object[][]::new));
         mettreAJourBoutonsActions();
     }
@@ -659,8 +687,14 @@ public class VentePanel extends JPanel {
         int quantite;
         double prixUnitaireVente;
 
+        BigDecimal getSousTotalBD() {
+            return BigDecimal.valueOf(prixUnitaireVente)
+                    .multiply(BigDecimal.valueOf(quantite))
+                    .setScale(2, RoundingMode.HALF_UP);
+        }
+
         double getSousTotal() {
-            return quantite * prixUnitaireVente;
+            return getSousTotalBD().doubleValue();
         }
     }
 

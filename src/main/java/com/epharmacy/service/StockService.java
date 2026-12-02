@@ -71,6 +71,9 @@ public class StockService {
      * @throws InsufficientStockException si stock insuffisant
      */
     public List<LigneVente> decrementerStock(int idMedicament, int quantiteDemandee, BigDecimal prixUnitaireVente) {
+        if (quantiteDemandee <= 0) {
+            throw new IllegalArgumentException("La quantité demandée doit être strictement positive.");
+        }
         List<Lot> lots = lotDAO.findDisponiblesByMedicament(idMedicament);
         List<LigneVente> lignes = new ArrayList<>();
         int restant = quantiteDemandee;

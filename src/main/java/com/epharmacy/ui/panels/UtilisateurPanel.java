@@ -3,19 +3,21 @@ package com.epharmacy.ui.panels;
 import com.epharmacy.exception.BusinessException;
 import com.epharmacy.model.Utilisateur;
 import com.epharmacy.service.UtilisateurService;
+import com.epharmacy.theme.AppColors;
+import com.epharmacy.theme.AppFonts;
 import com.epharmacy.ui.components.ActionPopupMenu;
-import com.epharmacy.ui.components.StyledTable;
-import com.epharmacy.util.SessionManager;
+import com.epharmacy.ui.components.AppButton;
+import com.epharmacy.ui.components.AppUIUtils;
+import com.epharmacy.ui.components.input.AppInput;
+import com.epharmacy.ui.components.table.AppTable;
+import com.epharmacy.ui.layout.SearchablePage;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.*;
-import javax.swing.border.TitledBorder;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
-import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Panneau de gestion des utilisateurs avec application des règles de sécurité :
@@ -23,25 +25,27 @@ import java.util.List;
  * et maintien obligatoire d'au moins un administrateur actif.
  *
  * @author E-PHARMACIE
- * @version 3.0
+ * @version 4.0
  */
-public class UtilisateurPanel extends JPanel {
+public class UtilisateurPanel extends JPanel implements SearchablePage {
 
     private final UtilisateurService service = new UtilisateurService();
-    private StyledTable styledTable;
-    private JTextField searchField;
+    private AppTable styledTable;
+    private AppButton btnAjouter;
     private JPanel formPanel;
-    private TitledBorder formBorder;
+    private JLabel lblFormTitle;
+    private JLabel lblHint;
     private Integer editingId = null;
+    private String globalSearchQuery = "";
 
     // Form fields
-    private JTextField tfNom;
-    private JTextField tfPrenom;
-    private JTextField tfLogin;
+    private AppInput<JTextField> inNom;
+    private AppInput<JTextField> inPrenom;
+    private AppInput<JTextField> inLogin;
     private JPasswordField tfPassword;
-    private JComboBox<String> cbRole;
-    private JComboBox<String> cbStatut;
     private JLabel lblPassword;
+    private AppInput<JComboBox<String>> inRole;
+    private AppInput<JComboBox<String>> inStatut;
 
     public UtilisateurPanel() {
         initUI();
@@ -49,134 +53,161 @@ public class UtilisateurPanel extends JPanel {
     }
 
     private void initUI() {
-        setLayout(new MigLayout("fill, insets 20, hidemode 3", "[grow, fill, 0::]", "[]12[]12[grow, fill]"));
+        JPanel body = AppUIUtils.wrapWithAppPage(
+                this,
+                "Utilisateurs",
+                "Gérez les comptes d'accès et les rôles de l'application.",
+                new MigLayout("fill, insets 0, hidemode 3", "[grow, fill, 0::]", "[]16[]16[grow, fill]")
+        );
 
-        // === Header Bar ===
-        JPanel header = new JPanel(new MigLayout("insets 0", "[grow][250!][]", "[]"));
-        JLabel title = new JLabel("Utilisateurs");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 20f));
-
-        searchField = new JTextField();
-        searchField.putClientProperty("JTextField.placeholderText", "Rechercher (nom, prénom, login)...");
-        searchField.getDocument().addDocumentListener(new DocumentListener() {
-            public void insertUpdate(DocumentEvent e) { appliquerRecherche(); }
-            public void removeUpdate(DocumentEvent e) { appliquerRecherche(); }
-            public void changedUpdate(DocumentEvent e) { appliquerRecherche(); }
-        });
-
-        JButton btnAjouter = new JButton("+ Ajouter Utilisateur");
-        btnAjouter.setBackground(new Color(40, 167, 69));
-        btnAjouter.setForeground(Color.WHITE);
+        // === Toolbar ===
+        btnAjouter = new AppButton("+ Ajouter Utilisateur", AppButton.Type.PRIMARY);
         btnAjouter.addActionListener(e -> ouvrirFormulaire(null));
 
-        header.add(title);
-        header.add(searchField, "growx");
-        header.add(btnAjouter);
-        add(header, "growx, wrap");
+        JPanel toolbar = AppUIUtils.createWrappingToolbar(btnAjouter);
+        body.add(toolbar, "growx, wmin 0, wrap");
 
         // === Inline Form ===
         formPanel = createFormPanel();
         formPanel.setVisible(false);
-        add(formPanel, "growx, wrap");
+        body.add(formPanel, "growx, wmin 0, wrap");
 
         // === Table ===
-        styledTable = new StyledTable(new String[]{"ID", "Nom", "Prénom", "Login", "Rôle", "Statut"});
+        styledTable = new AppTable(AppUIUtils.createReadOnlyModel(
+                "ID", "Nom", "Prénom", "Login", "Rôle", "Statut"
+        ));
+        AppUIUtils.setColumnWidths(styledTable, 55, 130, 130, 130, 130, 115);
+        AppUIUtils.installBadgeColumn(styledTable, 4, AppUIUtils::statusColor);
+        AppUIUtils.installBadgeColumn(styledTable, 5, AppUIUtils::statusColor);
+        AppUIUtils.preserveSelectionOnClicks(styledTable, btnAjouter);
 
         styledTable.getTable().addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2) {
-                    int id = styledTable.getSelectedId();
+                    int id = AppUIUtils.getSelectedId(styledTable);
                     if (id > 0) ouvrirFormulaire(service.getParId(id));
                 }
             }
 
-            @Override public void mousePressed(MouseEvent e) { showPopup(e); }
-            @Override public void mouseReleased(MouseEvent e) { showPopup(e); }
+            @Override
+            public void mousePressed(MouseEvent e) { showPopup(e); }
+
+            @Override
+            public void mouseReleased(MouseEvent e) { showPopup(e); }
 
             private void showPopup(MouseEvent e) {
                 if (e.isPopupTrigger()) {
                     int row = styledTable.getTable().rowAtPoint(e.getPoint());
                     if (row >= 0) {
                         styledTable.getTable().setRowSelectionInterval(row, row);
-                        int id = styledTable.getSelectedId();
+                        final int selectedId = AppUIUtils.getSelectedId(styledTable);
                         ActionPopupMenu.create(
-                            () -> ouvrirFormulaire(service.getParId(id)),
-                            () -> supprimer(id)
+                                () -> ouvrirFormulaire(service.getParId(selectedId)),
+                                () -> supprimer(selectedId)
                         ).show(e.getComponent(), e.getX(), e.getY());
                     }
                 }
             }
         });
-        add(styledTable, "grow, push");
+        body.add(styledTable, "grow, push, h 0::");
     }
 
     private JPanel createFormPanel() {
-        JPanel panel = new JPanel(new MigLayout("wrap 6, insets 12, gap 10", "[right][grow][right][grow][right][grow]", "[][][]"));
-        formBorder = BorderFactory.createTitledBorder("Nouvel Utilisateur");
-        panel.setBorder(formBorder);
+        JPanel panel = AppUIUtils.createCardPanel(
+                new MigLayout("fillx, wrap 3, insets 14 16 14 16, gap 10 8", "[grow, fill, 0::][grow, fill, 0::][grow, fill, 0::]", "")
+        );
 
-        tfNom = new JTextField();
-        tfPrenom = new JTextField();
-        tfLogin = new JTextField();
+        lblFormTitle = new JLabel("Nouvel Utilisateur");
+        lblFormTitle.setFont(AppFonts.get(AppFonts.Weight.SEMIBOLD, 15f));
+        lblFormTitle.setForeground(AppColors.mainColor());
+        panel.add(lblFormTitle, "span 3, wrap");
+
+        inNom = AppInput.textField("Nom *", "Ex. Bennani");
+        inPrenom = AppInput.textField("Prénom *", "Ex. Salma");
+        inLogin = AppInput.textField("Login *", "Ex. s.bennani");
+
         tfPassword = new JPasswordField();
-        cbRole = new JComboBox<>(new String[]{"ADMIN", "PHARMACIEN", "EMPLOYE"});
-        cbStatut = new JComboBox<>(new String[]{"ACTIF", "INACTIF"});
-        lblPassword = new JLabel("Mot de passe *:");
+        tfPassword.putClientProperty("JTextField.placeholderText", "Entrez le mot de passe...");
+        JPanel passwordWrapper = AppUIUtils.createLabeledPasswordField("Mot de passe *", tfPassword);
+        lblPassword = (JLabel) passwordWrapper.getComponent(0);
 
-        panel.add(new JLabel("Nom *:")); panel.add(tfNom, "growx");
-        panel.add(new JLabel("Prénom *:")); panel.add(tfPrenom, "growx");
-        panel.add(new JLabel("Login *:")); panel.add(tfLogin, "growx");
+        inRole = AppInput.dropdown("Rôle", "Choisir...", "ADMIN", "PHARMACIEN", "EMPLOYE");
+        inRole.getInput().setSelectedIndex(0);
+        inStatut = AppInput.dropdown("Statut", "Choisir...", "ACTIF", "INACTIF");
+        inStatut.getInput().setSelectedIndex(0);
 
-        panel.add(lblPassword); panel.add(tfPassword, "growx");
-        panel.add(new JLabel("Rôle:")); panel.add(cbRole, "growx");
-        panel.add(new JLabel("Statut:")); panel.add(cbStatut, "growx");
+        panel.add(inNom, "growx, wmin 110, hmin 54");
+        panel.add(inPrenom, "growx, wmin 110, hmin 54");
+        panel.add(inLogin, "growx, wmin 110, hmin 54");
 
-        JLabel lblHint = new JLabel("<html><small style='color:gray'>Exigences mot de passe : 8 car. min, 1 majuscule, 1 minuscule, 1 chiffre, 1 caractère spécial.</small></html>");
-        panel.add(lblHint, "span 6, center, wrap");
+        panel.add(passwordWrapper, "growx, wmin 110, hmin 54");
+        panel.add(inRole, "growx, wmin 110, hmin 54");
+        panel.add(inStatut, "growx, wmin 110, hmin 54");
 
-        JPanel btns = new JPanel(new MigLayout("insets 0, gap 10"));
-        JButton btnSave = new JButton("Enregistrer");
-        btnSave.setBackground(new Color(40, 167, 69));
-        btnSave.setForeground(Color.WHITE);
-        JButton btnCancel = new JButton("Annuler");
+        lblHint = new JLabel("Exigences mot de passe : 8 car. min, 1 majuscule, 1 minuscule, 1 chiffre, 1 caractère spécial.");
+        lblHint.setFont(AppFonts.get(AppFonts.Weight.REGULAR, 12f));
+        lblHint.setForeground(AppColors.secondaryText());
+        panel.add(lblHint, "span 2, aligny center");
 
+        JPanel btns = new JPanel(new MigLayout("insets 0, fillx", "push[]10[]", "[]"));
+        btns.setOpaque(false);
+        AppButton btnCancel = new AppButton("Annuler", AppButton.Type.SECONDARY);
+        AppButton btnSave = new AppButton("Enregistrer", AppButton.Type.PRIMARY);
         btnSave.addActionListener(e -> sauvegarder());
         btnCancel.addActionListener(e -> fermerFormulaire());
-
-        btns.add(btnSave);
         btns.add(btnCancel);
-        panel.add(btns, "span 6, center");
+        btns.add(btnSave);
+        panel.add(btns, "growx");
 
         return panel;
+    }
+
+    @Override
+    public void updateUI() {
+        super.updateUI();
+        if (UIManager.getColor("EPharmacy.mainColor") == null) {
+            return;
+        }
+        if (lblFormTitle != null) {
+            lblFormTitle.setForeground(AppColors.mainColor());
+        }
+        if (lblHint != null) {
+            lblHint.setForeground(AppColors.secondaryText());
+        }
+        if (lblPassword != null) {
+            lblPassword.setForeground(AppColors.secondaryText());
+        }
     }
 
     private void ouvrirFormulaire(Utilisateur u) {
         if (u != null) {
             editingId = u.getIdUtilisateur();
-            formBorder.setTitle("Modifier Utilisateur — ID " + u.getIdUtilisateur());
-            tfNom.setText(u.getNom());
-            tfPrenom.setText(u.getPrenom());
-            tfLogin.setText(u.getLogin());
+            lblFormTitle.setText("Modifier Utilisateur — ID " + u.getIdUtilisateur());
+            inNom.getInput().setText(u.getNom());
+            inPrenom.getInput().setText(u.getPrenom());
+            inLogin.getInput().setText(u.getLogin());
             tfPassword.setText("");
-            lblPassword.setText("Nouveau mot de passe:");
-            cbRole.setSelectedItem(u.getRole());
-            cbStatut.setSelectedItem(u.getStatut());
+            lblPassword.setText("Nouveau mot de passe");
+            inRole.getInput().setSelectedItem(u.getRole());
+            if (inRole.getInput().getSelectedIndex() < 0) inRole.getInput().setSelectedIndex(0);
+            inStatut.getInput().setSelectedItem(u.getStatut());
+            if (inStatut.getInput().getSelectedIndex() < 0) inStatut.getInput().setSelectedIndex(0);
         } else {
             editingId = null;
-            formBorder.setTitle("Nouvel Utilisateur");
-            tfNom.setText("");
-            tfPrenom.setText("");
-            tfLogin.setText("");
+            lblFormTitle.setText("Nouvel Utilisateur");
+            inNom.getInput().setText("");
+            inPrenom.getInput().setText("");
+            inLogin.getInput().setText("");
             tfPassword.setText("");
-            lblPassword.setText("Mot de passe *:");
-            cbRole.setSelectedIndex(0);
-            cbStatut.setSelectedIndex(0);
+            lblPassword.setText("Mot de passe *");
+            inRole.getInput().setSelectedIndex(0);
+            inStatut.getInput().setSelectedIndex(0);
         }
         formPanel.setVisible(true);
         revalidate();
         repaint();
-        tfNom.requestFocusInWindow();
+        inNom.getInput().requestFocusInWindow();
     }
 
     private void fermerFormulaire() {
@@ -188,9 +219,9 @@ public class UtilisateurPanel extends JPanel {
     }
 
     private void sauvegarder() {
-        String nom = tfNom.getText().trim();
-        String prenom = tfPrenom.getText().trim();
-        String login = tfLogin.getText().trim();
+        String nom = inNom.getInput().getText().trim();
+        String prenom = inPrenom.getInput().getText().trim();
+        String login = inLogin.getInput().getText().trim();
         String pwd = new String(tfPassword.getPassword());
 
         if (nom.isEmpty() || prenom.isEmpty() || login.isEmpty()) {
@@ -200,7 +231,6 @@ public class UtilisateurPanel extends JPanel {
 
         try {
             if (editingId == null) {
-                // Nouvel utilisateur
                 if (pwd.isEmpty()) {
                     JOptionPane.showMessageDialog(this, "Le mot de passe est obligatoire pour un nouvel utilisateur.", "Validation", JOptionPane.WARNING_MESSAGE);
                     return;
@@ -209,17 +239,16 @@ public class UtilisateurPanel extends JPanel {
                 user.setNom(nom);
                 user.setPrenom(prenom);
                 user.setLogin(login);
-                user.setRole((String) cbRole.getSelectedItem());
-                user.setStatut((String) cbStatut.getSelectedItem());
+                user.setRole((String) inRole.getInput().getSelectedItem());
+                user.setStatut((String) inStatut.getInput().getSelectedItem());
 
                 boolean ok = service.ajouter(user, pwd);
                 if (ok) {
                     JOptionPane.showMessageDialog(this, "Utilisateur créé avec succès !");
                     fermerFormulaire();
-                    chargerDonnees(null);
+                    appliquerRecherche();
                 }
             } else {
-                // Modification utilisateur
                 Utilisateur user = service.getParId(editingId);
                 if (user == null) {
                     JOptionPane.showMessageDialog(this, "Utilisateur introuvable.", "Erreur", JOptionPane.ERROR_MESSAGE);
@@ -228,8 +257,8 @@ public class UtilisateurPanel extends JPanel {
                 user.setNom(nom);
                 user.setPrenom(prenom);
                 user.setLogin(login);
-                user.setRole((String) cbRole.getSelectedItem());
-                user.setStatut((String) cbStatut.getSelectedItem());
+                user.setRole((String) inRole.getInput().getSelectedItem());
+                user.setStatut((String) inStatut.getInput().getSelectedItem());
 
                 boolean ok = service.modifier(user);
                 if (ok && !pwd.isEmpty()) {
@@ -238,7 +267,7 @@ public class UtilisateurPanel extends JPanel {
                 if (ok) {
                     JOptionPane.showMessageDialog(this, "Utilisateur mis à jour avec succès !");
                     fermerFormulaire();
-                    chargerDonnees(null);
+                    appliquerRecherche();
                 }
             }
         } catch (BusinessException ex) {
@@ -249,6 +278,7 @@ public class UtilisateurPanel extends JPanel {
     }
 
     private void supprimer(int id) {
+        if (id <= 0) return;
         int choix = JOptionPane.showConfirmDialog(this,
                 "Êtes-vous sûr de vouloir désactiver cet utilisateur ?",
                 "Confirmation de désactivation", JOptionPane.YES_NO_OPTION);
@@ -262,31 +292,43 @@ public class UtilisateurPanel extends JPanel {
             } catch (Exception ex) {
                 JOptionPane.showMessageDialog(this, "Erreur lors de la désactivation : " + ex.getMessage(), "Erreur", JOptionPane.ERROR_MESSAGE);
             }
-            chargerDonnees(null);
+            appliquerRecherche();
         }
     }
 
+    @Override
+    public void onGlobalSearch(String query) {
+        this.globalSearchQuery = query != null ? query.trim() : "";
+        appliquerRecherche();
+    }
+
+    @Override
+    public void clearSearchFilter() {
+        this.globalSearchQuery = "";
+    }
+
     private void appliquerRecherche() {
-        String keyword = searchField.getText().trim();
-        chargerDonnees(keyword.isEmpty() ? null : keyword);
+        String keyword = !globalSearchQuery.isEmpty() ? globalSearchQuery : null;
+        chargerDonnees(keyword);
     }
 
     public void chargerDonnees() {
-        chargerDonnees(null);
+        appliquerRecherche();
     }
 
     private void chargerDonnees(String keyword) {
         List<Utilisateur> data = service.getTous();
         if (keyword != null && !keyword.isEmpty()) {
-            String kw = keyword.toLowerCase();
+            String kw = keyword.toLowerCase(Locale.ROOT);
             data = data.stream().filter(u ->
-                u.getNom().toLowerCase().contains(kw) ||
-                u.getPrenom().toLowerCase().contains(kw) ||
-                u.getLogin().toLowerCase().contains(kw)
+                    (u.getNom() != null && u.getNom().toLowerCase(Locale.ROOT).contains(kw)) ||
+                    (u.getPrenom() != null && u.getPrenom().toLowerCase(Locale.ROOT).contains(kw)) ||
+                    (u.getLogin() != null && u.getLogin().toLowerCase(Locale.ROOT).contains(kw)) ||
+                    (u.getRole() != null && u.getRole().toLowerCase(Locale.ROOT).contains(kw))
             ).toList();
         }
-        styledTable.setData(data.stream().map(u -> new Object[]{
-            u.getIdUtilisateur(), u.getNom(), u.getPrenom(), u.getLogin(), u.getRole(), u.getStatut()
+        AppUIUtils.setTableData(styledTable, data.stream().map(u -> new Object[]{
+                u.getIdUtilisateur(), u.getNom(), u.getPrenom(), u.getLogin(), u.getRole(), u.getStatut()
         }).toArray(Object[][]::new));
     }
 }

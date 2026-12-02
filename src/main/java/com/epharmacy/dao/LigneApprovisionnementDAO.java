@@ -136,9 +136,17 @@ public class LigneApprovisionnementDAO {
     }
 
     public boolean deleteByApprovisionnement(int idApprovisionnement) {
+        try (Connection conn = DBConnection.getConnection()) {
+            return deleteByApprovisionnement(conn, idApprovisionnement);
+        } catch (SQLException e) {
+            logger.error("Erreur connexion deleteByApprovisionnement #{}: {}", idApprovisionnement, e.getMessage(), e);
+            throw new DataAccessException("Erreur connexion", e);
+        }
+    }
+
+    public boolean deleteByApprovisionnement(Connection conn, int idApprovisionnement) {
         String sql = "DELETE FROM ligne_approvisionnement WHERE id_approvisionnement = ?";
-        try (Connection conn = DBConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, idApprovisionnement);
             return ps.executeUpdate() >= 0;
         } catch (SQLException e) {

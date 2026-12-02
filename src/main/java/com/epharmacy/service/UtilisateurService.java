@@ -5,12 +5,14 @@ import com.epharmacy.dao.UtilisateurDAO;
 import com.epharmacy.exception.BusinessException;
 import com.epharmacy.model.AuditLog;
 import com.epharmacy.model.Utilisateur;
+import com.epharmacy.security.AccessControl;
 import com.epharmacy.util.PasswordUtils;
 import com.epharmacy.util.SessionManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -29,6 +31,9 @@ public class UtilisateurService {
     private static final Pattern PASSWORD_PATTERN =
             Pattern.compile("^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%^&*()_+\\-=\\[\\]{};':\"\\\\|,.<>\\/?]).{8,}$");
 
+    private static final Set<String> VALID_ROLES = Set.of("ADMIN", "PHARMACIEN", "EMPLOYE");
+    private static final Set<String> VALID_STATUTS = Set.of("ACTIF", "INACTIF");
+
     private final UtilisateurDAO utilisateurDAO;
     private final AuditLogDAO auditLogDAO;
 
@@ -42,14 +47,17 @@ public class UtilisateurService {
     }
 
     public List<Utilisateur> getTous() {
+        AccessControl.require("ADMIN");
         return utilisateurDAO.findAll();
     }
 
     public Utilisateur getParId(int id) {
+        AccessControl.require("ADMIN");
         return utilisateurDAO.findById(id);
     }
 
     public Utilisateur getParLogin(String login) {
+        AccessControl.require("ADMIN");
         return utilisateurDAO.findByLogin(login);
     }
 
@@ -65,6 +73,7 @@ public class UtilisateurService {
      * Crée un utilisateur avec validation et hachage BCrypt.
      */
     public boolean ajouter(Utilisateur u, String plainPassword) {
+        AccessControl.require("ADMIN");
         validerDonneesUtilisateur(u);
 
         if (!validerComplexiteMotDePasse(plainPassword)) {
@@ -91,6 +100,7 @@ public class UtilisateurService {
      * Met à jour les informations d'un utilisateur avec garde-fous de sécurité.
      */
     public boolean modifier(Utilisateur u) {
+        AccessControl.require("ADMIN");
         validerDonneesUtilisateur(u);
 
         Utilisateur existant = utilisateurDAO.findById(u.getIdUtilisateur());
@@ -104,17 +114,26 @@ public class UtilisateurService {
             throw new BusinessException("Ce login est déjà utilisé par un autre compte.");
         }
 
+        if (u.getStatut() == null || u.getStatut().isBlank()) {
+            u.setStatut(existant.getStatut());
+        }
+
         Utilisateur current = SessionManager.getInstance().getUtilisateurConnecte();
 
-        // Règle 1 : Un administrateur connecté ne peut pas rétrograder son propre rôle
+        // Règle 1 : Un administrateur connecté ne peut pas rétrograder son propre rôle ni se désactiver
         if (current != null && current.getIdUtilisateur() == u.getIdUtilisateur()) {
             if ("ADMIN".equalsIgnoreCase(existant.getRole()) && !"ADMIN".equalsIgnoreCase(u.getRole())) {
                 throw new BusinessException("Vous ne pouvez pas rétrograder votre propre rôle d'administrateur.");
             }
+            if ("INACTIF".equalsIgnoreCase(u.getStatut())) {
+                throw new BusinessException("Vous ne pouvez pas désactiver votre propre compte actuellement connecté.");
+            }
         }
 
         // Règle 2 : Protection du dernier administrateur actif
-        if ("ADMIN".equalsIgnoreCase(existant.getRole()) && (!"ADMIN".equalsIgnoreCase(u.getRole()) || "INACTIF".equalsIgnoreCase(u.getStatut()))) {
+        boolean etaitAdminActif = "ADMIN".equalsIgnoreCase(existant.getRole()) && "ACTIF".equalsIgnoreCase(existant.getStatut());
+        boolean resteAdminActif = "ADMIN".equalsIgnoreCase(u.getRole()) && "ACTIF".equalsIgnoreCase(u.getStatut());
+        if (etaitAdminActif && !resteAdminActif) {
             if (utilisateurDAO.countActiveAdmins() <= 1) {
                 throw new BusinessException("Opération impossible : il doit toujours rester au moins un administrateur actif dans le système.");
             }
@@ -131,6 +150,10 @@ public class UtilisateurService {
      * Modifie le mot de passe d'un utilisateur.
      */
     public boolean changerMotDePasse(int idUtilisateur, String plainNewPassword) {
+        AccessControl.require("ADMIN");
+        if (utilisateurDAO.findById(idUtilisateur) == null) {
+            throw new BusinessException("Utilisateur introuvable #" + idUtilisateur);
+        }
         if (!validerComplexiteMotDePasse(plainNewPassword)) {
             throw new BusinessException("Le mot de passe doit comporter au moins 8 caractères, une majuscule, une minuscule, un chiffre et un caractère spécial.");
         }
@@ -146,6 +169,7 @@ public class UtilisateurService {
      * Désactivation logique d'un utilisateur avec protection du dernier administrateur.
      */
     public boolean desactiver(int idUtilisateur) {
+        AccessControl.require("ADMIN");
         Utilisateur existant = utilisateurDAO.findById(idUtilisateur);
         if (existant == null) {
             throw new BusinessException("Utilisateur introuvable #" + idUtilisateur);
@@ -156,7 +180,9 @@ public class UtilisateurService {
             throw new BusinessException("Vous ne pouvez pas désactiver votre propre compte actuellement connecté.");
         }
 
-        if ("ADMIN".equalsIgnoreCase(existant.getRole()) && utilisateurDAO.countActiveAdmins() <= 1) {
+        if ("ADMIN".equalsIgnoreCase(existant.getRole())
+                && "ACTIF".equalsIgnoreCase(existant.getStatut())
+                && utilisateurDAO.countActiveAdmins() <= 1) {
             throw new BusinessException("Impossible de désactiver le seul administrateur actif du système.");
         }
 
@@ -180,8 +206,21 @@ public class UtilisateurService {
         if (u.getLogin() == null || u.getLogin().isBlank()) {
             throw new BusinessException("Le login est obligatoire.");
         }
+        u.setLogin(u.getLogin().trim());
         if (u.getRole() == null || u.getRole().isBlank()) {
             throw new BusinessException("Le rôle est obligatoire.");
+        }
+        String roleNorm = u.getRole().trim().toUpperCase();
+        if (!VALID_ROLES.contains(roleNorm)) {
+            throw new BusinessException("Rôle invalide : " + u.getRole());
+        }
+        u.setRole(roleNorm);
+        if (u.getStatut() != null && !u.getStatut().isBlank()) {
+            String statutNorm = u.getStatut().trim().toUpperCase();
+            if (!VALID_STATUTS.contains(statutNorm)) {
+                throw new BusinessException("Statut invalide : " + u.getStatut());
+            }
+            u.setStatut(statutNorm);
         }
     }
 

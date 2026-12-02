@@ -55,7 +55,11 @@ public class ApprovisionnementDAO {
     }
 
     public Approvisionnement findById(Connection conn, int id) {
-        String sql = SELECT_WITH_JOINS + " WHERE a.id_approvisionnement = ?";
+        return findById(conn, id, false);
+    }
+
+    public Approvisionnement findById(Connection conn, int id, boolean forUpdate) {
+        String sql = SELECT_WITH_JOINS + " WHERE a.id_approvisionnement = ?" + (forUpdate ? " FOR UPDATE" : "");
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, id);
             try (ResultSet rs = ps.executeQuery()) {

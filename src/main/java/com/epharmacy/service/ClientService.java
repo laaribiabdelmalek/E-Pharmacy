@@ -18,6 +18,7 @@ import java.math.RoundingMode;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Service métier pour la gestion des clients et de leurs règlements / crédits.
@@ -112,7 +113,7 @@ public class ClientService {
                 }
 
                 if (montant.compareTo(client.getCreditBD()) > 0) {
-                    throw new BusinessException(String.format(
+                    throw new BusinessException(String.format(Locale.US,
                             "Le montant du règlement (%.2f DH) ne peut pas excéder la dette totale en cours (%.2f DH).",
                             montant.doubleValue(), client.getCredit()));
                 }
@@ -120,10 +121,10 @@ public class ClientService {
                 BigDecimal nouveauCredit = client.getCreditBD().subtract(montant).setScale(2, RoundingMode.HALF_UP);
                 clientDAO.updateCredit(conn, idClient, nouveauCredit);
 
-                PaiementClient p = new PaiementClient(idClient, idUtilisateur, montant, modePaiement != null ? modePaiement : "ESPECES");
+                PaiementClient p = new PaiementClient(idClient, idUtilisateur, montant.setScale(2, RoundingMode.HALF_UP), modePaiement != null ? modePaiement : "ESPECES");
                 paiementDAO.insert(conn, p);
 
-                String details = String.format("Règlement de %.2f DH reçu par agent #%d. Nouveau crédit client: %.2f DH",
+                String details = String.format(Locale.US, "Règlement de %.2f DH reçu par agent #%d. Nouveau crédit client: %.2f DH",
                         montant.doubleValue(), idUtilisateur, nouveauCredit.doubleValue());
                 auditLogDAO.insert(conn, new AuditLog(idUtilisateur, "REGLEMENT_CREDIT", "CLIENT", idClient, details));
 
@@ -131,10 +132,22 @@ public class ClientService {
                 logger.info("Règlement de {} DH enregistré avec succès pour le client #{}", montant, idClient);
                 return true;
             } catch (Exception e) {
-                conn.rollback();
+                try {
+                    conn.rollback();
+                } catch (SQLException rollbackEx) {
+                    logger.warn("Erreur rollback règlement client : {}", rollbackEx.getMessage());
+                }
                 logger.error("Erreur lors de l'enregistrement du règlement client #{}: {}", idClient, e.getMessage(), e);
                 if (e instanceof BusinessException) throw (BusinessException) e;
                 throw new BusinessException("Impossible d'enregistrer le règlement : " + e.getMessage(), e);
+            } finally {
+                try {
+                    if (!conn.isClosed() && !conn.getAutoCommit()) {
+                        conn.setAutoCommit(true);
+                    }
+                } catch (SQLException ex) {
+                    logger.warn("Erreur restauration autoCommit : {}", ex.getMessage());
+                }
             }
         } catch (SQLException e) {
             logger.error("Erreur de connexion SQL pour le règlement client : {}", e.getMessage(), e);

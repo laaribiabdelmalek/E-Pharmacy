@@ -143,7 +143,11 @@ public class LotDAO {
     }
 
     public Lot findById(Connection conn, int id) {
-        String sql = SELECT_WITH_JOIN + " WHERE l.id_lot = ?";
+        return findById(conn, id, false);
+    }
+
+    public Lot findById(Connection conn, int id, boolean forUpdate) {
+        String sql = SELECT_WITH_JOIN + " WHERE l.id_lot = ?" + (forUpdate ? " FOR UPDATE" : "");
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, id);
             try (ResultSet rs = ps.executeQuery()) {

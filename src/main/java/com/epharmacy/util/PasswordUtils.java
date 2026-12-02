@@ -45,9 +45,13 @@ public final class PasswordUtils {
      * @return {@code true} si le mot de passe correspond, {@code false} sinon
      */
     public static boolean checkPassword(String plainText, String hashed) {
-        if (plainText == null || hashed == null) {
+        if (plainText == null || hashed == null || hashed.isBlank()) {
             return false;
         }
-        return BCrypt.checkpw(plainText, hashed);
+        try {
+            return BCrypt.checkpw(plainText, hashed);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 }

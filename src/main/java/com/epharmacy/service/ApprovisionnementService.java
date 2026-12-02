@@ -16,6 +16,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -65,6 +66,20 @@ public class ApprovisionnementService {
         if (appro == null || lignes == null || lignes.isEmpty()) {
             throw new BusinessException("Impossible de créer une commande sans articles.");
         }
+        if (appro.getIdFournisseur() <= 0) {
+            throw new BusinessException("Veuillez sélectionner un fournisseur valide.");
+        }
+        for (LigneApprovisionnement la : lignes) {
+            if (la.getIdMedicament() <= 0) {
+                throw new BusinessException("Chaque ligne doit référencer un médicament valide.");
+            }
+            if (la.getQuantiteCommandee() <= 0) {
+                throw new BusinessException("La quantité commandée doit être strictement positive.");
+            }
+            if (la.getPrixAchatUnitaireBD() == null || la.getPrixAchatUnitaireBD().compareTo(BigDecimal.ZERO) < 0) {
+                throw new BusinessException("Le prix d'achat unitaire ne peut pas être négatif.");
+            }
+        }
 
         try (Connection conn = DBConnection.getConnection()) {
             conn.setAutoCommit(false);
@@ -76,7 +91,9 @@ public class ApprovisionnementService {
 
                 BigDecimal montantEstime = BigDecimal.ZERO;
                 for (LigneApprovisionnement la : lignes) {
-                    BigDecimal sub = la.getPrixAchatUnitaireBD().multiply(BigDecimal.valueOf(la.getQuantiteCommandee()));
+                    BigDecimal sub = la.getPrixAchatUnitaireBD()
+                            .multiply(BigDecimal.valueOf(la.getQuantiteCommandee()))
+                            .setScale(2, RoundingMode.HALF_UP);
                     montantEstime = montantEstime.add(sub);
                 }
                 appro.setMontantTotal(montantEstime.setScale(2, RoundingMode.HALF_UP));
@@ -96,7 +113,7 @@ public class ApprovisionnementService {
                     }
                 }
 
-                String details = String.format("Commande #%d créée pour le fournisseur #%d (Montant estimé: %.2f DH)",
+                String details = String.format(Locale.US, "Commande #%d créée pour le fournisseur #%d (Montant estimé: %.2f DH)",
                         appro.getIdApprovisionnement(), appro.getIdFournisseur(), appro.getMontantTotal());
                 auditLogDAO.insert(conn, new AuditLog(appro.getIdUtilisateur(), "COMMANDE_CREEE", "APPROVISIONNEMENT", appro.getIdApprovisionnement(), details));
 
@@ -104,10 +121,12 @@ public class ApprovisionnementService {
                 logger.info("Commande #{} créée avec succès.", appro.getIdApprovisionnement());
                 return true;
             } catch (Exception e) {
-                conn.rollback();
+                rollbackQuietly(conn);
                 logger.error("Erreur lors de la création de commande appro : {}", e.getMessage(), e);
                 if (e instanceof BusinessException) throw (BusinessException) e;
                 throw new BusinessException("Impossible de créer la commande d'approvisionnement", e);
+            } finally {
+                resetAutoCommitQuietly(conn);
             }
         } catch (SQLException e) {
             logger.error("Erreur de connexion SQL pour créer la commande : {}", e.getMessage(), e);
@@ -127,32 +146,58 @@ public class ApprovisionnementService {
         try (Connection conn = DBConnection.getConnection()) {
             conn.setAutoCommit(false);
             try {
-                Approvisionnement appro = approDAO.findById(conn, idAppro);
+                Approvisionnement appro = approDAO.findById(conn, idAppro, true);
                 if (appro == null) {
                     throw new BusinessException("Approvisionnement introuvable #" + idAppro);
                 }
+                if (!"En attente".equalsIgnoreCase(appro.getStatut())) {
+                    throw new BusinessException("Seule une commande 'En attente' peut être réceptionnée (statut actuel : " + appro.getStatut() + ").");
+                }
 
-                // Supprimer les lignes provisoires initiales pour réinsérer les lignes finales reçues
-                ligneDAO.deleteByApprovisionnement(idAppro);
-
-                BigDecimal montantFinal = BigDecimal.ZERO;
                 LocalDate today = LocalDate.now();
                 int totalCommandé = 0;
                 int totalReçu = 0;
+                for (int i = 0; i < lignesRecues.size(); i++) {
+                    LigneApprovisionnement la = lignesRecues.get(i);
+                    Lot lot = lots.get(i);
+                    if (la.getQuantiteCommandee() <= 0) {
+                        throw new BusinessException("La quantité commandée doit être positive.");
+                    }
+                    if (la.getQuantiteRecue() < 0) {
+                        throw new BusinessException("La quantité reçue ne peut pas être négative.");
+                    }
+                    if (la.getPrixAchatUnitaireBD() == null || la.getPrixAchatUnitaireBD().compareTo(BigDecimal.ZERO) < 0) {
+                        throw new BusinessException("Le prix d'achat unitaire ne peut pas être négatif.");
+                    }
+                    if (la.getQuantiteRecue() > 0 && lot != null && lot.getDateExpiration() != null
+                            && !lot.getDateExpiration().isAfter(today)) {
+                        throw new BusinessException("La date d'expiration doit être strictement supérieure à aujourd'hui.");
+                    }
+                    totalCommandé += la.getQuantiteCommandee();
+                    totalReçu += la.getQuantiteRecue();
+                }
+
+                if (totalReçu <= 0) {
+                    throw new BusinessException("Au moins une unité doit être réceptionnée pour valider la livraison.");
+                }
+
+                // Supprimer les lignes provisoires initiales dans la même transaction
+                ligneDAO.deleteByApprovisionnement(conn, idAppro);
+
+                BigDecimal montantFinal = BigDecimal.ZERO;
 
                 for (int i = 0; i < lignesRecues.size(); i++) {
                     LigneApprovisionnement la = lignesRecues.get(i);
                     Lot lot = lots.get(i);
 
                     la.setIdApprovisionnement(idAppro);
-                    la.setDateReception(today);
+                    la.setDateReception(la.getQuantiteRecue() > 0 ? today : null);
                     ligneDAO.insert(conn, la);
 
                     int qteRecue = la.getQuantiteRecue();
-                    totalCommandé += la.getQuantiteCommandee();
-                    totalReçu += qteRecue;
-
-                    BigDecimal ligneTotal = la.getPrixAchatUnitaireBD().multiply(BigDecimal.valueOf(qteRecue));
+                    BigDecimal ligneTotal = la.getPrixAchatUnitaireBD()
+                            .multiply(BigDecimal.valueOf(qteRecue))
+                            .setScale(2, RoundingMode.HALF_UP);
                     montantFinal = montantFinal.add(ligneTotal);
 
                     if (qteRecue > 0) {
@@ -179,15 +224,12 @@ public class ApprovisionnementService {
                 }
 
                 // Déterminer le statut final
-                String nouveauStatut = "Reçu";
-                if (totalReçu < totalCommandé && totalReçu > 0) {
-                    nouveauStatut = "Partiellement reçu";
-                }
+                String nouveauStatut = (totalReçu < totalCommandé) ? "Partiellement reçu" : "Reçu";
 
                 approDAO.updateMontantTotal(conn, idAppro, montantFinal.setScale(2, RoundingMode.HALF_UP));
                 approDAO.updateStatut(conn, idAppro, nouveauStatut);
 
-                String details = String.format("Réception validée pour commande #%d. Statut: %s. Reçu: %d/%d unités.",
+                String details = String.format(Locale.US, "Réception validée pour commande #%d. Statut: %s. Reçu: %d/%d unités.",
                         idAppro, nouveauStatut, totalReçu, totalCommandé);
                 auditLogDAO.insert(conn, new AuditLog(appro.getIdUtilisateur(), "LIVRAISON_VALIDEE", "APPROVISIONNEMENT", idAppro, details));
 
@@ -195,14 +237,36 @@ public class ApprovisionnementService {
                 logger.info("Réception appro #{} validée avec statut '{}'", idAppro, nouveauStatut);
                 return true;
             } catch (Exception e) {
-                conn.rollback();
+                rollbackQuietly(conn);
                 logger.error("Erreur lors de la validation de la réception appro #{}: {}", idAppro, e.getMessage(), e);
                 if (e instanceof BusinessException) throw (BusinessException) e;
                 throw new BusinessException("Impossible de valider la réception : " + e.getMessage(), e);
+            } finally {
+                resetAutoCommitQuietly(conn);
             }
         } catch (SQLException e) {
             logger.error("Erreur connexion SQL lors de la réception : {}", e.getMessage(), e);
             throw new DataAccessException("Erreur base de données", e);
+        }
+    }
+
+    private void rollbackQuietly(Connection conn) {
+        try {
+            if (conn != null && !conn.isClosed()) {
+                conn.rollback();
+            }
+        } catch (SQLException ex) {
+            logger.warn("Erreur lors du rollback SQL : {}", ex.getMessage());
+        }
+    }
+
+    private void resetAutoCommitQuietly(Connection conn) {
+        try {
+            if (conn != null && !conn.isClosed() && !conn.getAutoCommit()) {
+                conn.setAutoCommit(true);
+            }
+        } catch (SQLException ex) {
+            logger.warn("Impossible de restaurer autoCommit=true : {}", ex.getMessage());
         }
     }
 

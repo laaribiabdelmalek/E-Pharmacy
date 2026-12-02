@@ -2,31 +2,41 @@ package com.epharmacy.ui.panels;
 
 import com.epharmacy.dao.FournisseurDAO;
 import com.epharmacy.model.Fournisseur;
-import com.epharmacy.ui.components.*;
+import com.epharmacy.theme.AppColors;
+import com.epharmacy.theme.AppFonts;
+import com.epharmacy.ui.components.ActionPopupMenu;
+import com.epharmacy.ui.components.AppButton;
+import com.epharmacy.ui.components.AppUIUtils;
+import com.epharmacy.ui.components.input.AppInput;
+import com.epharmacy.ui.components.table.AppTable;
+import com.epharmacy.ui.layout.SearchablePage;
 import net.miginfocom.swing.MigLayout;
+
 import javax.swing.*;
-import javax.swing.border.TitledBorder;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
-import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Panneau de gestion des Fournisseurs — formulaire inline collapsible.
+ *
  * @author E-PHARMACIE
+ * @version 2.0
  */
-public class FournisseurPanel extends JPanel {
-    private StyledTable styledTable;
-    private JTextField searchField;
-    private JComboBox<String> filtreStatut;
-    private JPanel formPanel;
-    private TitledBorder formBorder;
-    private Integer editingId = null;
+public class FournisseurPanel extends JPanel implements SearchablePage {
 
-    private JTextField tfRaisonSociale, tfNomCommercial, tfIce, tfTelephone, tfEmail, tfVille, tfAdresse, tfNomContact;
-    private JComboBox<String> cbStatut;
+    private AppTable styledTable;
+    private AppInput<JComboBox<String>> filtreStatutInput;
+    private AppButton btnAjouter;
+    private JPanel formPanel;
+    private JLabel lblFormTitle;
+    private Integer editingId = null;
+    private String globalSearchQuery = "";
+
+    private AppInput<JTextField> inRaisonSociale, inNomCommercial, inIce, inTelephone,
+            inEmail, inVille, inAdresse, inNomContact;
+    private AppInput<JComboBox<String>> inStatut;
 
     private final FournisseurDAO dao = new FournisseurDAO();
 
@@ -36,142 +46,158 @@ public class FournisseurPanel extends JPanel {
     }
 
     private void initUI() {
-        setLayout(new MigLayout("fill, insets 20, hidemode 3", "[grow, fill, 0::]", "[]12[]12[grow, fill]"));
+        JPanel body = AppUIUtils.wrapWithAppPage(
+                this,
+                "Fournisseurs",
+                "Consultez et gérez les informations de vos fournisseurs.",
+                new MigLayout("fill, insets 0, hidemode 3", "[grow, fill, 0::]", "[]16[]16[grow, fill]")
+        );
 
-        // === Header ===
-        JPanel header = new JPanel(new MigLayout("insets 0", "[][grow, center][][right]", "[]"));
-        header.setOpaque(false);
-        JLabel title = new JLabel("Liste des Fournisseurs");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 20f));
+        // === Toolbar ===
+        JPanel toolbar = new JPanel(new MigLayout("insets 0, fillx", "[grow 0, 155:175:200]push[]", "[]"));
+        toolbar.setOpaque(false);
 
-        searchField = new JTextField(18);
-        searchField.putClientProperty("JTextField.placeholderText", "Rechercher (raison sociale, ICE, ville)...");
-        searchField.getDocument().addDocumentListener(new DocumentListener() {
-            public void insertUpdate(DocumentEvent e) { appliquerFiltres(); }
-            public void removeUpdate(DocumentEvent e) { appliquerFiltres(); }
-            public void changedUpdate(DocumentEvent e) { appliquerFiltres(); }
-        });
+        filtreStatutInput = AppInput.dropdown("", "Tous les statuts", "Tous les statuts", "ACTIF", "INACTIF");
+        filtreStatutInput.getInput().setSelectedIndex(0);
+        filtreStatutInput.getInput().addActionListener(e -> appliquerFiltres());
 
-        filtreStatut = new JComboBox<>(new String[]{"Tous", "ACTIF", "INACTIF"});
-        filtreStatut.addActionListener(e -> appliquerFiltres());
-
-        JButton btnAjouter = new JButton("+ Ajouter Fournisseur");
-        btnAjouter.setBackground(new Color(40, 167, 69));
-        btnAjouter.setForeground(Color.WHITE);
+        btnAjouter = new AppButton("+ Ajouter Fournisseur", AppButton.Type.PRIMARY);
         btnAjouter.addActionListener(e -> ouvrirFormulaire(null));
 
-        header.add(title);
-        header.add(searchField, "growx");
-        header.add(filtreStatut);
-        header.add(btnAjouter);
-        add(header, "growx, wrap");
+        toolbar.add(filtreStatutInput, "growx, wmin 140, h 34!");
+        toolbar.add(btnAjouter, "h 34!");
+        body.add(toolbar, "growx, wmin 0, wrap");
 
         // === Inline Form ===
         formPanel = createFormPanel();
         formPanel.setVisible(false);
-        add(formPanel, "growx, wrap");
+        body.add(formPanel, "growx, wmin 0, wrap");
 
         // === Table ===
-        styledTable = new StyledTable(new String[]{"ID", "ICE", "Raison Sociale", "Nom Commercial", "Téléphone", "Ville", "Contact", "Statut"});
+        styledTable = new AppTable(AppUIUtils.createReadOnlyModel(
+                "ID", "ICE", "Raison Sociale", "Nom Commercial", "Téléphone", "Ville", "Contact", "Statut"
+        ));
+        AppUIUtils.setColumnWidths(styledTable, 55, 130, 170, 140, 115, 110, 120, 110);
+        AppUIUtils.installBadgeColumn(styledTable, 7, AppUIUtils::statusColor);
+        AppUIUtils.preserveSelectionOnClicks(styledTable, btnAjouter);
 
         styledTable.getTable().addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2) {
-                    int id = styledTable.getSelectedId();
+                    int id = AppUIUtils.getSelectedId(styledTable);
                     if (id > 0) ouvrirFormulaire(dao.findById(id));
                 }
             }
 
-            @Override public void mousePressed(MouseEvent e) { showPopup(e); }
-            @Override public void mouseReleased(MouseEvent e) { showPopup(e); }
+            @Override
+            public void mousePressed(MouseEvent e) { showPopup(e); }
+
+            @Override
+            public void mouseReleased(MouseEvent e) { showPopup(e); }
 
             private void showPopup(MouseEvent e) {
                 if (e.isPopupTrigger()) {
                     int row = styledTable.getTable().rowAtPoint(e.getPoint());
                     if (row >= 0) {
                         styledTable.getTable().setRowSelectionInterval(row, row);
-                        int id = styledTable.getSelectedId();
+                        final int selectedId = AppUIUtils.getSelectedId(styledTable);
                         ActionPopupMenu.create(
-                            () -> ouvrirFormulaire(dao.findById(id)),
-                            () -> supprimer(id)
+                                () -> ouvrirFormulaire(dao.findById(selectedId)),
+                                () -> supprimer(selectedId)
                         ).show(e.getComponent(), e.getX(), e.getY());
                     }
                 }
             }
         });
-        add(styledTable, "grow, push");
+        body.add(styledTable, "grow, push, h 0::");
     }
 
     private JPanel createFormPanel() {
-        JPanel panel = new JPanel(new MigLayout("wrap 6, insets 10, gap 8", "[right][grow][right][grow][right][grow]", "[][][]"));
-        formBorder = BorderFactory.createTitledBorder("Nouveau Fournisseur");
-        panel.setBorder(formBorder);
+        JPanel panel = AppUIUtils.createCardPanel(
+                new MigLayout("fillx, wrap 4, insets 14 16 14 16, gap 10 8", "[grow, fill, 0::][grow, fill, 0::][grow, fill, 0::][grow, fill, 0::]", "")
+        );
 
-        tfRaisonSociale = new JTextField();
-        tfNomCommercial = new JTextField();
-        tfIce = new JTextField();
-        tfTelephone = new JTextField();
-        tfEmail = new JTextField();
-        tfVille = new JTextField();
-        tfAdresse = new JTextField();
-        tfNomContact = new JTextField();
-        cbStatut = new JComboBox<>(new String[]{"ACTIF", "INACTIF"});
+        lblFormTitle = new JLabel("Nouveau Fournisseur");
+        lblFormTitle.setFont(AppFonts.get(AppFonts.Weight.SEMIBOLD, 15f));
+        lblFormTitle.setForeground(AppColors.mainColor());
+        panel.add(lblFormTitle, "span 4, wrap");
 
-        panel.add(new JLabel("Raison Sociale *:")); panel.add(tfRaisonSociale, "growx");
-        panel.add(new JLabel("Nom Commercial:")); panel.add(tfNomCommercial, "growx");
-        panel.add(new JLabel("ICE:")); panel.add(tfIce, "growx");
+        inRaisonSociale = AppInput.textField("Raison Sociale *", "Ex. Cooper Pharma");
+        inNomCommercial = AppInput.textField("Nom Commercial", "Ex. Cooper");
+        inIce = AppInput.textField("ICE", "Ex. 001524896000045");
+        inTelephone = AppInput.textField("Téléphone", "Ex. 0522000000");
+        inEmail = AppInput.textField("Email", "Ex. contact@fournisseur.ma");
+        inVille = AppInput.textField("Ville", "Ex. Casablanca");
+        inAdresse = AppInput.textField("Adresse", "Ex. Zone Industrielle");
+        inNomContact = AppInput.textField("Nom Contact", "Ex. M. Alami");
+        inStatut = AppInput.dropdown("Statut", "Choisir...", "ACTIF", "INACTIF");
+        inStatut.getInput().setSelectedIndex(0);
 
-        panel.add(new JLabel("Téléphone:")); panel.add(tfTelephone, "growx");
-        panel.add(new JLabel("Email:")); panel.add(tfEmail, "growx");
-        panel.add(new JLabel("Ville:")); panel.add(tfVille, "growx");
+        panel.add(inRaisonSociale, "growx, wmin 110, hmin 54");
+        panel.add(inNomCommercial, "growx, wmin 110, hmin 54");
+        panel.add(inIce, "growx, wmin 110, hmin 54");
+        panel.add(inTelephone, "growx, wmin 110, hmin 54");
 
-        panel.add(new JLabel("Adresse:")); panel.add(tfAdresse, "growx, span 3");
-        panel.add(new JLabel("Nom Contact:")); panel.add(tfNomContact, "growx");
+        panel.add(inEmail, "growx, wmin 110, hmin 54");
+        panel.add(inVille, "growx, wmin 110, hmin 54");
+        panel.add(inAdresse, "span 2, growx, wmin 110, hmin 54");
 
-        panel.add(new JLabel("Statut:")); panel.add(cbStatut, "growx");
+        panel.add(inNomContact, "growx, wmin 110, hmin 54");
+        panel.add(inStatut, "growx, wmin 110, hmin 54");
 
-        JPanel btns = new JPanel(new MigLayout("insets 0, gap 10"));
-        JButton btnSave = new JButton("Enregistrer");
-        btnSave.setBackground(new Color(40, 167, 69));
-        btnSave.setForeground(Color.WHITE);
-        JButton btnCancel = new JButton("Annuler");
-
+        JPanel btns = new JPanel(new MigLayout("insets 0, fillx", "push[]10[]", "[]"));
+        btns.setOpaque(false);
+        AppButton btnCancel = new AppButton("Annuler", AppButton.Type.SECONDARY);
+        AppButton btnSave = new AppButton("Enregistrer", AppButton.Type.PRIMARY);
         btnSave.addActionListener(e -> sauvegarder());
         btnCancel.addActionListener(e -> fermerFormulaire());
-
-        btns.add(btnSave);
         btns.add(btnCancel);
-        panel.add(btns, "span 6, center");
+        btns.add(btnSave);
+        panel.add(btns, "span 2, bottom, growx");
 
         return panel;
+    }
+
+    @Override
+    public void updateUI() {
+        super.updateUI();
+        if (lblFormTitle != null && UIManager.getColor("EPharmacy.mainColor") != null) {
+            lblFormTitle.setForeground(AppColors.mainColor());
+        }
     }
 
     private void ouvrirFormulaire(Fournisseur f) {
         if (f != null) {
             editingId = f.getIdFournisseur();
-            formBorder.setTitle("Modifier Fournisseur — ID " + f.getIdFournisseur());
-            tfRaisonSociale.setText(f.getRaisonSociale());
-            tfNomCommercial.setText(f.getNomCommercial() != null ? f.getNomCommercial() : "");
-            tfIce.setText(f.getIce() != null ? f.getIce() : "");
-            tfTelephone.setText(f.getTelephone() != null ? f.getTelephone() : "");
-            tfEmail.setText(f.getEmail() != null ? f.getEmail() : "");
-            tfVille.setText(f.getVille() != null ? f.getVille() : "");
-            tfAdresse.setText(f.getAdresse() != null ? f.getAdresse() : "");
-            tfNomContact.setText(f.getNomContact() != null ? f.getNomContact() : "");
-            cbStatut.setSelectedItem(f.getStatut());
+            lblFormTitle.setText("Modifier Fournisseur — ID " + f.getIdFournisseur());
+            inRaisonSociale.getInput().setText(f.getRaisonSociale());
+            inNomCommercial.getInput().setText(f.getNomCommercial() != null ? f.getNomCommercial() : "");
+            inIce.getInput().setText(f.getIce() != null ? f.getIce() : "");
+            inTelephone.getInput().setText(f.getTelephone() != null ? f.getTelephone() : "");
+            inEmail.getInput().setText(f.getEmail() != null ? f.getEmail() : "");
+            inVille.getInput().setText(f.getVille() != null ? f.getVille() : "");
+            inAdresse.getInput().setText(f.getAdresse() != null ? f.getAdresse() : "");
+            inNomContact.getInput().setText(f.getNomContact() != null ? f.getNomContact() : "");
+            inStatut.getInput().setSelectedItem(f.getStatut());
+            if (inStatut.getInput().getSelectedIndex() < 0) inStatut.getInput().setSelectedIndex(0);
         } else {
             editingId = null;
-            formBorder.setTitle("Nouveau Fournisseur");
-            tfRaisonSociale.setText(""); tfNomCommercial.setText(""); tfIce.setText("");
-            tfTelephone.setText(""); tfEmail.setText(""); tfVille.setText("");
-            tfAdresse.setText(""); tfNomContact.setText("");
-            cbStatut.setSelectedIndex(0);
+            lblFormTitle.setText("Nouveau Fournisseur");
+            inRaisonSociale.getInput().setText("");
+            inNomCommercial.getInput().setText("");
+            inIce.getInput().setText("");
+            inTelephone.getInput().setText("");
+            inEmail.getInput().setText("");
+            inVille.getInput().setText("");
+            inAdresse.getInput().setText("");
+            inNomContact.getInput().setText("");
+            inStatut.getInput().setSelectedIndex(0);
         }
         formPanel.setVisible(true);
         revalidate();
         repaint();
-        tfRaisonSociale.requestFocusInWindow();
+        inRaisonSociale.getInput().requestFocusInWindow();
     }
 
     private void fermerFormulaire() {
@@ -183,7 +209,7 @@ public class FournisseurPanel extends JPanel {
     }
 
     private void sauvegarder() {
-        String raison = tfRaisonSociale.getText().trim();
+        String raison = inRaisonSociale.getInput().getText().trim();
         if (raison.isEmpty()) {
             JOptionPane.showMessageDialog(this, "La raison sociale est obligatoire.", "Validation", JOptionPane.WARNING_MESSAGE);
             return;
@@ -192,31 +218,35 @@ public class FournisseurPanel extends JPanel {
         Fournisseur f;
         if (editingId != null) {
             f = dao.findById(editingId);
-            if (f == null) { JOptionPane.showMessageDialog(this, "Fournisseur introuvable.", "Erreur", JOptionPane.ERROR_MESSAGE); return; }
+            if (f == null) {
+                JOptionPane.showMessageDialog(this, "Fournisseur introuvable.", "Erreur", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
         } else {
             f = new Fournisseur();
         }
         f.setRaisonSociale(raison);
-        f.setNomCommercial(tfNomCommercial.getText().trim());
-        f.setIce(tfIce.getText().trim());
-        f.setTelephone(tfTelephone.getText().trim());
-        f.setEmail(tfEmail.getText().trim());
-        f.setVille(tfVille.getText().trim());
-        f.setAdresse(tfAdresse.getText().trim());
-        f.setNomContact(tfNomContact.getText().trim());
-        f.setStatut((String) cbStatut.getSelectedItem());
+        f.setNomCommercial(inNomCommercial.getInput().getText().trim());
+        f.setIce(inIce.getInput().getText().trim());
+        f.setTelephone(inTelephone.getInput().getText().trim());
+        f.setEmail(inEmail.getInput().getText().trim());
+        f.setVille(inVille.getInput().getText().trim());
+        f.setAdresse(inAdresse.getInput().getText().trim());
+        f.setNomContact(inNomContact.getInput().getText().trim());
+        f.setStatut((String) inStatut.getInput().getSelectedItem());
 
         boolean ok = editingId != null ? dao.update(f) : dao.insert(f);
         if (ok) {
             JOptionPane.showMessageDialog(this, "Fournisseur enregistré avec succès !");
             fermerFormulaire();
-            chargerDonnees(null, null);
+            appliquerFiltres();
         } else {
             JOptionPane.showMessageDialog(this, "Erreur lors de l'enregistrement.", "Erreur", JOptionPane.ERROR_MESSAGE);
         }
     }
 
     private void supprimer(int id) {
+        if (id <= 0) return;
         int choix = JOptionPane.showConfirmDialog(this,
                 "Êtes-vous sûr de vouloir supprimer ce fournisseur ?",
                 "Confirmation de suppression", JOptionPane.YES_NO_OPTION);
@@ -226,14 +256,26 @@ public class FournisseurPanel extends JPanel {
                         "Impossible de supprimer ce fournisseur car il est lié à des commandes existantes.",
                         "Suppression impossible", JOptionPane.ERROR_MESSAGE);
             }
-            chargerDonnees(null, null);
+            appliquerFiltres();
         }
     }
 
+    @Override
+    public void onGlobalSearch(String query) {
+        this.globalSearchQuery = query != null ? query.trim() : "";
+        appliquerFiltres();
+    }
+
+    @Override
+    public void clearSearchFilter() {
+        this.globalSearchQuery = "";
+    }
+
     private void appliquerFiltres() {
-        String keyword = searchField.getText().trim();
-        String statut = filtreStatut.getSelectedIndex() == 0 ? null : (String) filtreStatut.getSelectedItem();
-        chargerDonnees(keyword.isEmpty() ? null : keyword, statut);
+        String keyword = !globalSearchQuery.isEmpty() ? globalSearchQuery : null;
+        String statut = filtreStatutInput.getInput().getSelectedIndex() <= 0
+                ? null : (String) filtreStatutInput.getInput().getSelectedItem();
+        chargerDonnees(keyword, statut);
     }
 
     public void chargerDonnees() {
@@ -241,18 +283,25 @@ public class FournisseurPanel extends JPanel {
     }
 
     private void chargerDonnees(String keyword, String statut) {
-        List<Fournisseur> data;
+        List<Fournisseur> data = dao.findAll();
         if (keyword != null && !keyword.isEmpty()) {
-            data = dao.search(keyword);
-        } else {
-            data = dao.findAll();
+            String kw = keyword.toLowerCase(Locale.ROOT);
+            data = data.stream().filter(f ->
+                    (f.getRaisonSociale() != null && f.getRaisonSociale().toLowerCase(Locale.ROOT).contains(kw))
+                            || (f.getNomCommercial() != null && f.getNomCommercial().toLowerCase(Locale.ROOT).contains(kw))
+                            || (f.getIce() != null && f.getIce().toLowerCase(Locale.ROOT).contains(kw))
+                            || (f.getVille() != null && f.getVille().toLowerCase(Locale.ROOT).contains(kw))
+                            || (f.getTelephone() != null && f.getTelephone().toLowerCase(Locale.ROOT).contains(kw))
+                            || (f.getEmail() != null && f.getEmail().toLowerCase(Locale.ROOT).contains(kw))
+                            || (f.getNomContact() != null && f.getNomContact().toLowerCase(Locale.ROOT).contains(kw))
+            ).toList();
         }
         if (statut != null) {
             data = data.stream().filter(f -> statut.equals(f.getStatut())).toList();
         }
-        styledTable.setData(data.stream().map(f -> new Object[]{
-            f.getIdFournisseur(), f.getIce(), f.getRaisonSociale(), f.getNomCommercial(),
-            f.getTelephone(), f.getVille(), f.getNomContact(), f.getStatut()
+        AppUIUtils.setTableData(styledTable, data.stream().map(f -> new Object[]{
+                f.getIdFournisseur(), f.getIce(), f.getRaisonSociale(), f.getNomCommercial(),
+                f.getTelephone(), f.getVille(), f.getNomContact(), f.getStatut()
         }).toArray(Object[][]::new));
     }
 }

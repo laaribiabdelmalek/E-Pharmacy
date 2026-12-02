@@ -3,7 +3,13 @@ package com.epharmacy.ui;
 import com.epharmacy.exception.UnauthorizedException;
 import com.epharmacy.model.Utilisateur;
 import com.epharmacy.service.AuthService;
-import com.epharmacy.util.ThemeManager;
+import com.epharmacy.theme.AppColors;
+import com.epharmacy.theme.AppFonts;
+import com.epharmacy.ui.components.AppButton;
+import com.epharmacy.ui.components.AppUIUtils;
+import com.epharmacy.ui.components.icon.AppIcon;
+import com.epharmacy.ui.components.input.AppInput;
+import com.epharmacy.ui.components.scrollbar.AppScrollPane;
 import net.miginfocom.swing.MigLayout;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,16 +21,17 @@ import java.util.concurrent.ExecutionException;
 
 /**
  * Fenêtre de connexion sécurisée de l'application E-PHARMACIE.
+ * Utilise le design system (AppInput, AppButton, AppFonts, AppColors, logo.svg).
  * Gère l'affichage des messages de verrouillage temporaire et l'inactivité du compte.
  *
  * @author E-PHARMACIE
- * @version 3.0
+ * @version 4.0
  */
 public class LoginFrame extends JFrame {
 
     private static final Logger logger = LoggerFactory.getLogger(LoginFrame.class);
 
-    private JTextField tfLogin;
+    private AppInput<JTextField> loginInput;
     private JPasswordField tfPassword;
     private JLabel lblError;
     private final AuthService authService = new AuthService();
@@ -41,77 +48,89 @@ public class LoginFrame extends JFrame {
     private void initUI() {
         setTitle("E-PHARMACIE — Connexion");
         setDefaultCloseOperation(EXIT_ON_CLOSE);
-        setSize(480, 440);
+
+        Rectangle screenBounds = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        int initialWidth = Math.min(920, (int) (screenBounds.width * 0.85));
+        int initialHeight = Math.min(600, (int) (screenBounds.height * 0.88));
+        int preferredWidth = Math.min(520, initialWidth);
+        setSize(preferredWidth, initialHeight);
+        setMinimumSize(new Dimension(Math.min(400, preferredWidth), Math.min(460, initialHeight)));
+        setResizable(true);
         setLocationRelativeTo(null);
-        setResizable(false);
 
-        JPanel mainPanel = new JPanel(new MigLayout("fill, insets 40", "[center]", "[]15[]10[]10[]15[]10[]"));
-        mainPanel.setBackground(UIManager.getColor("Panel.background"));
+        JPanel outerPanel = new JPanel(new MigLayout("fill, insets 24", "[grow, center]", "[grow, center]"));
+        outerPanel.setBackground(AppColors.lightElement());
 
-        // Logo
-        JLabel logo = new JLabel("⚕ E-PHARMACIE");
-        logo.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 28));
-        logo.setForeground(new Color(33, 150, 243));
-        mainPanel.add(logo, "center, wrap");
+        JPanel mainPanel = new JPanel(new MigLayout(
+                "fillx, insets 8, wrap 1",
+                "[grow, fill, 0::]",
+                "[]10[]18[]12[]12[]12[]"
+        ));
+        mainPanel.setOpaque(false);
 
+        // ─── Logo + Brand ───
+        JPanel brandPanel = new JPanel(new MigLayout(
+                "insets 0, gap 0",
+                "[28!]12[pref]",
+                "[center]"
+        ));
+        brandPanel.setOpaque(false);
+
+        JLabel logo = new JLabel(
+                new AppIcon("/com/epharmacy/icons/logo.svg", 28, 28)
+        );
+        brandPanel.add(logo, "cell 0 0");
+
+        JLabel brandName = new JLabel("E-PHARMACIE");
+        brandName.setFont(AppFonts.get(AppFonts.Weight.BOLD, 24));
+        brandName.setForeground(AppColors.mainText());
+        brandPanel.add(brandName, "cell 1 0");
+
+        mainPanel.add(brandPanel, "center, wrap");
+
+        // ─── Subtitle ───
         JLabel subtitle = new JLabel("Système de Gestion de Pharmacie");
-        subtitle.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
-        subtitle.setForeground(Color.GRAY);
-        mainPanel.add(subtitle, "center, wrap 20");
+        subtitle.setFont(AppFonts.get(AppFonts.Weight.REGULAR, 13));
+        subtitle.setForeground(AppColors.secondaryText());
+        subtitle.setHorizontalAlignment(SwingConstants.CENTER);
+        mainPanel.add(subtitle, "center, wrap 12");
 
-        // Login field
-        JLabel lblLogin = new JLabel("Identifiant");
-        lblLogin.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 13));
-        mainPanel.add(lblLogin, "left, wrap 5");
+        // ─── Login field (AppInput) ───
+        loginInput = AppInput.textField("Identifiant", "Entrez votre identifiant...");
+        mainPanel.add(loginInput, "growx, wmin 110, hmin 54, wrap");
 
-        tfLogin = new JTextField(25);
-        tfLogin.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 14));
-        tfLogin.putClientProperty("JTextField.placeholderText", "Entrez votre identifiant...");
-        tfLogin.setPreferredSize(new Dimension(300, 40));
-        mainPanel.add(tfLogin, "growx, h 40!, wrap 10");
-
-        // Password field
-        JLabel lblPassword = new JLabel("Mot de passe");
-        lblPassword.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 13));
-        mainPanel.add(lblPassword, "left, wrap 5");
-
-        tfPassword = new JPasswordField(25);
-        tfPassword.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 14));
+        // ─── Password field (styled to match AppInput) ───
+        tfPassword = new JPasswordField();
         tfPassword.putClientProperty("JTextField.placeholderText", "Entrez votre mot de passe...");
-        tfPassword.setPreferredSize(new Dimension(300, 40));
-        mainPanel.add(tfPassword, "growx, h 40!, wrap 15");
+        JPanel passwordPanel = AppUIUtils.createLabeledPasswordField("Mot de passe", tfPassword);
+        mainPanel.add(passwordPanel, "growx, wmin 110, hmin 54, wrap");
 
-        // Error label (multi-line capable)
+        // ─── Error label ───
         lblError = new JLabel(" ");
-        lblError.setForeground(new Color(220, 53, 69));
-        lblError.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+        lblError.setForeground(AppColors.danger());
+        lblError.setFont(AppFonts.get(AppFonts.Weight.REGULAR, 13));
         lblError.setHorizontalAlignment(SwingConstants.CENTER);
-        mainPanel.add(lblError, "center, growx, wrap 5");
+        mainPanel.add(lblError, "center, growx, wrap");
 
-        // Login button
-        JButton btnLogin = new JButton("Se connecter");
-        btnLogin.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 14));
-        btnLogin.setBackground(new Color(33, 150, 243));
-        btnLogin.setForeground(Color.WHITE);
-        btnLogin.setFocusPainted(false);
-        btnLogin.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btnLogin.setPreferredSize(new Dimension(300, 42));
+        // ─── Login button (AppButton) ───
+        AppButton btnLogin = new AppButton("Se connecter", AppButton.Type.PRIMARY_ACTION);
         btnLogin.addActionListener(e -> attemptLogin());
-        mainPanel.add(btnLogin, "growx, h 42!, wrap 10");
+        mainPanel.add(btnLogin, "growx, h 40!, wrap");
 
-        // Theme toggle
-        JToggleButton themeToggle = new JToggleButton(ThemeManager.isDarkMode() ? "🌙 Mode Sombre" : "☀ Mode Clair");
-        themeToggle.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
-        themeToggle.setSelected(ThemeManager.isDarkMode());
-        themeToggle.addActionListener(e -> {
-            ThemeManager.toggleTheme();
-            themeToggle.setText(ThemeManager.isDarkMode() ? "🌙 Mode Sombre" : "☀ Mode Clair");
+        outerPanel.add(mainPanel, "growx, wmax 420");
+
+        AppScrollPane scrollPane = new AppScrollPane(outerPanel);
+        scrollPane.getViewport().setBackground(AppColors.lightElement());
+        outerPanel.addPropertyChangeListener("UI", evt -> {
+            if (UIManager.getColor("EPharmacy.lightElement") != null) {
+                outerPanel.setBackground(AppColors.lightElement());
+                scrollPane.getViewport().setBackground(AppColors.lightElement());
+                brandName.setForeground(AppColors.mainText());
+                subtitle.setForeground(AppColors.secondaryText());
+            }
         });
-        mainPanel.add(themeToggle, "center");
+        setContentPane(scrollPane);
 
-        setContentPane(mainPanel);
-
-        // Enter key triggers login
         getRootPane().registerKeyboardAction(
             e -> attemptLogin(),
             KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0),
@@ -120,17 +139,17 @@ public class LoginFrame extends JFrame {
     }
 
     private void attemptLogin() {
-        String login = tfLogin.getText().trim();
+        String login = loginInput.getInput().getText().trim();
         String password = new String(tfPassword.getPassword());
 
         if (login.isEmpty() || password.isEmpty()) {
-            lblError.setForeground(new Color(220, 53, 69));
+            lblError.setForeground(AppColors.danger());
             lblError.setText("Veuillez renseigner tous les champs.");
             return;
         }
 
         lblError.setText("Connexion en cours...");
-        lblError.setForeground(Color.GRAY);
+        lblError.setForeground(AppColors.secondaryText());
 
         SwingWorker<Utilisateur, Void> worker = new SwingWorker<>() {
             @Override
@@ -148,13 +167,13 @@ public class LoginFrame extends JFrame {
                             onLoginSuccess.run();
                         }
                     } else {
-                        lblError.setForeground(new Color(220, 53, 69));
+                        lblError.setForeground(AppColors.danger());
                         lblError.setText("Identifiant ou mot de passe incorrect.");
                         tfPassword.setText("");
                         tfPassword.requestFocus();
                     }
                 } catch (ExecutionException ex) {
-                    lblError.setForeground(new Color(220, 53, 69));
+                    lblError.setForeground(AppColors.danger());
                     Throwable cause = ex.getCause();
                     if (cause instanceof UnauthorizedException) {
                         lblError.setText("<html><center>" + cause.getMessage() + "</center></html>");

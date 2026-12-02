@@ -5,6 +5,9 @@ import com.epharmacy.dao.UtilisateurDAO;
 import com.epharmacy.exception.UnauthorizedException;
 import com.epharmacy.model.AuditLog;
 import com.epharmacy.model.Utilisateur;
+import com.epharmacy.util.PasswordUtils;
+import com.epharmacy.util.SessionManager;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -15,18 +18,33 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("Tests du verrouillage par force brute dans AuthService")
 public class AuthServiceLockoutTest {
 
+    private static final String VALID_HASH = PasswordUtils.hashPassword("ValidPassword1!");
+
+    @AfterEach
+    void tearDown() {
+        SessionManager.getInstance().fermerSession();
+    }
+
     // Dummy DAO pour tester la logique de lockout sans connexion MySQL active
     private static class MockUtilisateurDAO extends UtilisateurDAO {
         @Override
         public Utilisateur findByLogin(String login) {
-            if ("target_user".equalsIgnoreCase(login)) {
+            if ("target_user".equalsIgnoreCase(login) || "valid_user".equalsIgnoreCase(login)) {
                 Utilisateur u = new Utilisateur();
                 u.setIdUtilisateur(99);
-                u.setLogin("target_user");
-                // Hash BCrypt pour mot de passe "ValidPassword1!"
-                u.setMotDePasseHash("$2a$10$N.yBqW8wDqGqQh2lH8w8/.F0b68Vb4x008qXFv5x1.39j/3L1.a6m");
+                u.setLogin(login);
+                u.setMotDePasseHash(VALID_HASH);
                 u.setRole("EMPLOYE");
                 u.setStatut("ACTIF");
+                return u;
+            }
+            if ("inactive_user".equalsIgnoreCase(login)) {
+                Utilisateur u = new Utilisateur();
+                u.setIdUtilisateur(100);
+                u.setLogin("inactive_user");
+                u.setMotDePasseHash(VALID_HASH);
+                u.setRole("EMPLOYE");
+                u.setStatut("INACTIF");
                 return u;
             }
             return null;
@@ -65,5 +83,18 @@ public class AuthServiceLockoutTest {
 
         // Toute tentative subséquente doit lever UnauthorizedException
         assertThrows(UnauthorizedException.class, () -> authService.authentifier(login, "ValidPassword1!"));
+    }
+
+    @Test
+    @DisplayName("Connexion valide réussit et compte inactif lève UnauthorizedException")
+    void testConnexionValideEtInactif() {
+        AuthService authService = new AuthService(new MockUtilisateurDAO(), new MockAuditDAO());
+
+        Utilisateur ok = authService.authentifier(" valid_user ", "ValidPassword1!");
+        assertNotNull(ok);
+        assertEquals("EMPLOYE", ok.getRole());
+
+        assertThrows(UnauthorizedException.class,
+                () -> authService.authentifier("inactive_user", "ValidPassword1!"));
     }
 }

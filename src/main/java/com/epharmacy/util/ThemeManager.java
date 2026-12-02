@@ -1,9 +1,12 @@
 package com.epharmacy.util;
 
+import com.epharmacy.theme.AppFonts;
 import com.formdev.flatlaf.FlatDarkLaf;
+import com.formdev.flatlaf.FlatLaf;
 import com.formdev.flatlaf.FlatLightLaf;
 
 import javax.swing.*;
+import java.awt.Color;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
@@ -124,27 +127,93 @@ public class ThemeManager {
     /**
      * Applique le thème actuel à toutes les fenêtres ouvertes
      * et notifie les listeners enregistrés.
+     * <p>
+     * Séquence critique :
+     * 1. Charger les polices Inter (idempotent)
+     * 2. Enregistrer la source de propriétés custom
+     * 3. Installer le LAF (FlatLightLaf ou FlatDarkLaf) — les propriétés
+     *    FlatLaf.properties (partagées) + FlatLightLaf/FlatDarkLaf.properties
+     *    (couleurs) sont chargées automatiquement par FlatLaf
+     * 4. Force-écraser les clés EPharmacy.* dans UIManager (sécurité)
+     * 5. Mettre à jour l'arbre UI de toutes les fenêtres
+     * 6. Notifier les listeners
      */
     public static void applyTheme() {
         try {
+            // 1. Charger Inter si pas encore fait
+            AppFonts.load();
+
+            // 2. Source custom : charge FlatLaf.properties (partagé) +
+            //    FlatLightLaf.properties ou FlatDarkLaf.properties (couleurs)
+            FlatLaf.registerCustomDefaultsSource("com.epharmacy.theme");
+
+            // 3. Installer le LAF
             if (darkMode) {
                 FlatDarkLaf.setup();
             } else {
                 FlatLightLaf.setup();
             }
 
-            // Mettre à jour toutes les fenêtres ouvertes
+            // 4. Force-écraser les clés couleur en sécurité
+            forceDesignSystemColorDefaults(darkMode);
+
+            // 5. Mettre à jour toutes les fenêtres ouvertes
             for (java.awt.Window window : java.awt.Window.getWindows()) {
                 SwingUtilities.updateComponentTreeUI(window);
+                window.revalidate();
+                window.repaint();
             }
 
-            // Notifier les listeners
+            // 6. Notifier les listeners
             for (Runnable listener : new ArrayList<>(listeners)) {
                 listener.run();
             }
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    /**
+     * Force-écrase toutes les clés {@code EPharmacy.*} dans UIManager
+     * selon le thème actif, garantissant une mise à jour correcte à chaud.
+     */
+    private static void forceDesignSystemColorDefaults(boolean dark) {
+        Color mainColor     = new Color(0x3B82F6);
+        Color onPrimary     = Color.WHITE;
+        Color mainText      = dark ? new Color(0xF1F5F9) : new Color(0x242425);
+        Color mainBg        = dark ? new Color(0x0F172A) : new Color(0xF2F6FA);
+        Color lightElement  = dark ? new Color(0x1E293B) : new Color(0xF9FBFC);
+        Color secondaryText = dark ? new Color(0x94A3B8) : new Color(0x7A818D);
+        Color border        = dark ? new Color(0x334155) : new Color(0xE2E8F0);
+        Color danger        = dark ? new Color(0xEF4444) : new Color(0xC62828);
+        Color success       = dark ? new Color(0x22C55E) : new Color(0x248D25);
+        Color warning       = dark ? new Color(0xF59E0B) : new Color(0xEF6C00);
+
+        UIManager.put("EPharmacy.mainColor",     mainColor);
+        UIManager.put("EPharmacy.onPrimary",     onPrimary);
+        UIManager.put("EPharmacy.mainText",      mainText);
+        UIManager.put("EPharmacy.mainBg",        mainBg);
+        UIManager.put("EPharmacy.lightElement",  lightElement);
+        UIManager.put("EPharmacy.secondaryText", secondaryText);
+        UIManager.put("EPharmacy.border",        border);
+        UIManager.put("EPharmacy.danger",        danger);
+        UIManager.put("EPharmacy.success",       success);
+        UIManager.put("EPharmacy.warning",       warning);
+
+        // Synchroniser également les clés Swing standard utilisées par les composants natifs
+        UIManager.put("Panel.background",             mainBg);
+        UIManager.put("Viewport.background",          lightElement);
+        UIManager.put("Table.background",             lightElement);
+        UIManager.put("Table.foreground",             mainText);
+        UIManager.put("Table.alternateRowColor",      mainBg);
+        UIManager.put("ComboBox.popupBackground",     lightElement);
+        UIManager.put("ComboBox.selectionBackground", mainBg);
+        UIManager.put("ComboBox.selectionForeground", mainText);
+        UIManager.put("PopupMenu.background",         lightElement);
+        UIManager.put("MenuItem.background",          lightElement);
+        UIManager.put("MenuItem.foreground",          mainText);
+        UIManager.put("OptionPane.background",        mainBg);
+        UIManager.put("OptionPane.messageForeground", mainText);
     }
 
     /**

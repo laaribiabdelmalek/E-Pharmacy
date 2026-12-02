@@ -17,9 +17,8 @@
 | Login | Mot de passe | Rôle | Statut | Permissions & Périmètre |
 | :--- | :--- | :--- | :--- | :--- |
 | `admin` | `admin123` | `ADMIN` | `ACTIF` | Accès total (KPIs, Catalogue, Ventes, Appro, Utilisateurs, Paramètres) |
-| `pharmacien` | `pharm123` | `PHARMACIEN` | `ACTIF` | Catalogue, Stocks & Lots, Ventes POS, Approvisionnements |
-| `employe` | `emp123` | `EMPLOYE` | `ACTIF` | Ventes POS, Consultation stocks |
-| `bloque` | `test123` | `EMPLOYE` | `INACTIF` | Compte désactivé (Test de rejet à la connexion) |
+| `pharmacien` | `pharma123` | `PHARMACIEN` | `ACTIF` | Catalogue, Stocks & Lots, Ventes POS, Approvisionnements (`sql/data_sample.sql`) |
+| `employe` | `emp123` | `EMPLOYE` | `ACTIF` | Ventes POS, Consultation stocks (`sql/data_sample.sql`) |
 
 ---
 

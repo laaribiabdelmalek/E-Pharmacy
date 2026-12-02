@@ -7,6 +7,8 @@ import org.slf4j.LoggerFactory;
 
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Properties;
@@ -133,8 +135,8 @@ public final class DBConnection {
         // 2. Fichier config.properties
         try {
             Properties props = new Properties();
-            try (FileInputStream fis = new FileInputStream("config.properties")) {
-                props.load(fis);
+            try (InputStreamReader reader = new InputStreamReader(new FileInputStream("config.properties"), StandardCharsets.UTF_8)) {
+                props.load(reader);
             }
             value = props.getProperty(propKey);
             if (value != null && !value.isBlank()) {

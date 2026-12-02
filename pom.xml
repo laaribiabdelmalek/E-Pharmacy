@@ -20,8 +20,8 @@
 
         <!-- Versions des dépendances -->
         <mysql.version>8.0.33</mysql.version>
-        <flatlaf.version>3.2.5</flatlaf.version>
-        <miglayout.version>11.4.2</miglayout.version>
+        <flatlaf.version>3.8</flatlaf.version>
+        <miglayout.version>11.5.2</miglayout.version>
         <pdfbox.version>2.0.29</pdfbox.version>
         <jbcrypt.version>0.4</jbcrypt.version>
         <hikaricp.version>5.1.0</hikaricp.version>
@@ -70,6 +70,13 @@
         <dependency>
             <groupId>com.formdev</groupId>
             <artifactId>flatlaf-intellij-themes</artifactId>
+            <version>${flatlaf.version}</version>
+        </dependency>
+
+        <!-- FlatLaf Extras - SVG Icon support -->
+        <dependency>
+            <groupId>com.formdev</groupId>
+            <artifactId>flatlaf-extras</artifactId>
             <version>${flatlaf.version}</version>
         </dependency>
 

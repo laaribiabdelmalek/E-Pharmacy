@@ -1,5 +1,8 @@
 package com.epharmacy.util;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
 /**
  * Convertit un nombre en toutes lettres en français.
  * Utilisé pour les factures officielles.
@@ -27,9 +30,12 @@ public final class FrenchNumberToWords {
      * @param amount le montant en BigDecimal
      * @return la chaîne en lettres
      */
-    public static String convert(java.math.BigDecimal amount) {
+    public static String convert(BigDecimal amount) {
         if (amount == null) return "Zéro Dirham";
-        return convert(amount.doubleValue());
+        BigDecimal scaled = amount.abs().setScale(2, RoundingMode.HALF_UP);
+        long intPart = scaled.longValue();
+        int centimes = scaled.remainder(BigDecimal.ONE).movePointRight(2).intValue();
+        return formatWords(intPart, centimes);
     }
 
     /**
@@ -38,9 +44,10 @@ public final class FrenchNumberToWords {
      * @return la chaîne en lettres (ex: "Cent cinquante Dirhams et soixante-quinze centimes")
      */
     public static String convert(double amount) {
-        long intPart = (long) Math.floor(Math.abs(amount));
-        int centimes = (int) Math.round((Math.abs(amount) - intPart) * 100);
+        return convert(BigDecimal.valueOf(amount));
+    }
 
+    private static String formatWords(long intPart, int centimes) {
         StringBuilder sb = new StringBuilder();
 
         if (intPart == 0) {

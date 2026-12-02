@@ -6,6 +6,7 @@ import com.epharmacy.exception.BusinessException;
 import com.epharmacy.exception.DataAccessException;
 import com.epharmacy.exception.InsufficientStockException;
 import com.epharmacy.model.*;
+import com.epharmacy.security.AccessControl;
 import com.epharmacy.util.SessionManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -77,15 +78,19 @@ public class VenteService {
         try (Connection conn = DBConnection.getConnection()) {
             conn.setAutoCommit(false);
             try {
-                // 1. Calcul du montant total et vérification des règles de prescription
+                // 1. Calcul du montant total, validations métier et règles de prescription
                 BigDecimal totalCalculé = BigDecimal.ZERO;
                 Set<Integer> medIds = new HashSet<>();
                 boolean containsOrdonnance = false;
 
                 for (LigneVente lv : lignes) {
-                    if (lv.getSousTotalBD() == null || lv.getSousTotalBD().compareTo(BigDecimal.ZERO) <= 0) {
-                        lv.calculerSousTotal();
+                    if (lv.getQuantite() <= 0) {
+                        throw new BusinessException("La quantité vendue doit être strictement positive.");
                     }
+                    if (lv.getPrixUnitaireVenteBD() == null || lv.getPrixUnitaireVenteBD().compareTo(BigDecimal.ZERO) < 0) {
+                        throw new BusinessException("Le prix unitaire de vente ne peut pas être négatif.");
+                    }
+                    lv.calculerSousTotal();
                     totalCalculé = totalCalculé.add(lv.getSousTotalBD());
 
                     // Recherche de l'ID médicament lié au lot
@@ -120,9 +125,9 @@ public class VenteService {
                     if (!client.isActif()) {
                         throw new BusinessException("Impossible d'accorder un crédit à un client inactif.");
                     }
-                    BigDecimal nouveauCredit = client.getCreditBD().add(vente.getMontantTotalBD());
+                    BigDecimal nouveauCredit = client.getCreditBD().add(vente.getMontantTotalBD()).setScale(2, RoundingMode.HALF_UP);
                     if (nouveauCredit.compareTo(client.getPlafondCredit()) > 0) {
-                        throw new BusinessException(String.format(
+                        throw new BusinessException(String.format(Locale.US,
                                 "Plafond de crédit dépassé ! Nouveau solde: %.2f DH > Plafond: %.2f DH",
                                 nouveauCredit.doubleValue(), client.getPlafondCreditDouble()));
                     }
@@ -133,20 +138,23 @@ public class VenteService {
                 vente.setStatut("VALIDEE");
                 venteDAO.insert(conn, vente);
 
-                // 4. Traiter chaque ligne et décrémenter les lots avec verrou
+                // 4. Traiter chaque ligne et décrémenter les lots avec verrou pessimiste FOR UPDATE
                 for (LigneVente lv : lignes) {
-                    lv.setIdVente(vente.getIdVente());
-                    ligneVenteDAO.insert(conn, lv);
-
-                    Lot lot = lotDAO.findById(conn, lv.getIdLot());
+                    Lot lot = lotDAO.findById(conn, lv.getIdLot(), true);
                     if (lot == null) {
                         throw new BusinessException("Lot introuvable pour la ligne : ID " + lv.getIdLot());
+                    }
+                    if (lot.isExpire()) {
+                        throw new BusinessException("Impossible de vendre un lot expiré (" + lot.getNumeroLot() + ").");
                     }
                     int newQty = lot.getQuantiteRestante() - lv.getQuantite();
                     if (newQty < 0) {
                         throw new InsufficientStockException(lot.getIdMedicament(), lv.getQuantite(), lot.getQuantiteRestante());
                     }
                     lotDAO.updateQuantiteRestante(conn, lv.getIdLot(), newQty);
+
+                    lv.setIdVente(vente.getIdVente());
+                    ligneVenteDAO.insert(conn, lv);
                 }
 
                 // 5. Recalculer les stocks médicaments et mettre à jour leurs statuts
@@ -155,7 +163,7 @@ public class VenteService {
                 }
 
                 // 6. Journal d'audit
-                String details = String.format("Vente #%d enregistrée. Montant: %.2f DH, Mode: %s%s",
+                String details = String.format(Locale.US, "Vente #%d enregistrée. Montant: %.2f DH, Mode: %s%s",
                         vente.getIdVente(), vente.getMontantTotal(), vente.getModePaiement(),
                         containsOrdonnance ? " [Médicaments sous ordonnance inclus]" : "");
                 auditLogDAO.insert(conn, new AuditLog(vente.getIdUtilisateur(), "VENTE_EFFECTUEE", "VENTE", vente.getIdVente(), details));
@@ -164,12 +172,14 @@ public class VenteService {
                 logger.info("Vente #{} validée avec succès pour un montant de {} DH", vente.getIdVente(), vente.getMontantTotal());
                 return true;
             } catch (Exception e) {
-                conn.rollback();
+                rollbackQuietly(conn);
                 logger.error("Échec et rollback de la transaction de vente : {}", e.getMessage(), e);
                 if (e instanceof BusinessException) {
                     throw (BusinessException) e;
                 }
                 throw new BusinessException("Erreur lors de l'enregistrement de la vente : " + e.getMessage(), e);
+            } finally {
+                resetAutoCommitQuietly(conn);
             }
         } catch (SQLException e) {
             logger.error("Erreur de connexion SQL lors de la vente : {}", e.getMessage(), e);
@@ -187,10 +197,11 @@ public class VenteService {
      * @return true si l'annulation est validée
      */
     public boolean annulerVente(int idVente, int idUtilisateur, String motif) {
+        AccessControl.require("ADMIN", "PHARMACIEN");
         try (Connection conn = DBConnection.getConnection()) {
             conn.setAutoCommit(false);
             try {
-                Vente v = venteDAO.findById(conn, idVente);
+                Vente v = venteDAO.findById(conn, idVente, true);
                 if (v == null) {
                     throw new BusinessException("Vente introuvable #" + idVente);
                 }
@@ -201,12 +212,12 @@ public class VenteService {
                 // 1. Mettre à jour le statut de la vente
                 venteDAO.updateStatut(conn, idVente, "ANNULEE");
 
-                // 2. Restituer les quantités vendues dans les lots
+                // 2. Restituer les quantités vendues dans les lots avec verrouillage FOR UPDATE
                 List<LigneVente> lignes = ligneVenteDAO.findByVente(conn, idVente);
                 Set<Integer> medIds = new HashSet<>();
 
                 for (LigneVente lv : lignes) {
-                    Lot lot = lotDAO.findById(conn, lv.getIdLot());
+                    Lot lot = lotDAO.findById(conn, lv.getIdLot(), true);
                     if (lot != null) {
                         int restoredQty = lot.getQuantiteRestante() + lv.getQuantite();
                         lotDAO.updateQuantiteRestante(conn, lot.getIdLot(), restoredQty);
@@ -223,7 +234,10 @@ public class VenteService {
                 if ("CREDIT".equalsIgnoreCase(v.getModePaiement()) && v.getIdClient() > 0) {
                     Client client = clientDAO.findById(conn, v.getIdClient(), true);
                     if (client != null) {
-                        BigDecimal creditApres = client.getCreditBD().subtract(v.getMontantTotalBD()).max(BigDecimal.ZERO);
+                        BigDecimal creditApres = client.getCreditBD()
+                                .subtract(v.getMontantTotalBD())
+                                .setScale(2, RoundingMode.HALF_UP)
+                                .max(BigDecimal.ZERO);
                         clientDAO.updateCredit(conn, client.getIdClient(), creditApres);
                         logger.info("Crédit du client #{} réajusté suite à annulation de la vente #{}: {} -> {}",
                                 client.getIdClient(), idVente, client.getCreditBD(), creditApres);
@@ -238,12 +252,14 @@ public class VenteService {
                 logger.info("Vente #{} annulée avec succès.", idVente);
                 return true;
             } catch (Exception e) {
-                conn.rollback();
+                rollbackQuietly(conn);
                 logger.error("Erreur lors de l'annulation de la vente #{}: {}", idVente, e.getMessage(), e);
                 if (e instanceof BusinessException) {
                     throw (BusinessException) e;
                 }
                 throw new BusinessException("Impossible d'annuler la vente : " + e.getMessage(), e);
+            } finally {
+                resetAutoCommitQuietly(conn);
             }
         } catch (SQLException e) {
             logger.error("Erreur SQL lors de l'annulation de vente : {}", e.getMessage(), e);
@@ -255,11 +271,28 @@ public class VenteService {
      * Rétrocompatibilité : annule une vente avec l'utilisateur connecté en cours.
      */
     public boolean annulerVente(int id) {
-        int userId = 1;
-        if (SessionManager.getInstance().isConnecte()) {
-            userId = SessionManager.getInstance().getUtilisateurConnecte().getIdUtilisateur();
-        }
+        int userId = AccessControl.getCurrentUserId();
         return annulerVente(id, userId, "Annulation standard");
+    }
+
+    private void rollbackQuietly(Connection conn) {
+        try {
+            if (conn != null && !conn.isClosed()) {
+                conn.rollback();
+            }
+        } catch (SQLException ex) {
+            logger.warn("Erreur lors du rollback SQL : {}", ex.getMessage());
+        }
+    }
+
+    private void resetAutoCommitQuietly(Connection conn) {
+        try {
+            if (conn != null && !conn.isClosed() && !conn.getAutoCommit()) {
+                conn.setAutoCommit(true);
+            }
+        } catch (SQLException ex) {
+            logger.warn("Impossible de restaurer autoCommit=true : {}", ex.getMessage());
+        }
     }
 
     public List<Vente> getToutesLesVentes() {
